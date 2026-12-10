@@ -1,0 +1,15 @@
+# Runtime dependencies, pinned to the versions this build was verified with.
+fastapi==0.162.5
+uvicorn[standard]==0.54.0
+pydantic==2.14.4
+pydantic-settings==2.15.0
+python-multipart==0.0.32
+pypdf==7.3.0
+numpy==2.2.6
+httpx==0.29.0
+sentence-transformers==6.3.0
+# Page rasters and image uploads (JPEG re-encode before the vision model).
+pillow==12.3.0
+# IANA time zone data. Windows ships none of its own, and zoneinfo needs this
+# package for ZoneInfo("Africa/Cairo"); without it the app cannot start there.
+tzdata==2026.6

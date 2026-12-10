@@ -1,0 +1,705 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="color-scheme" content="light" />
+<title>Tabsit — study smarter</title>
+<meta name="description" content="Tabsit — an adaptive study companion. Frontend build." />
+<link rel="preload" href="assets/fonts/dm-serif-display-latin.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="assets/fonts/hanken-grotesk-latin.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="assets/css/styles.css" />
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
+</head>
+<body>
+
+<!-- ============================================================
+     SVG sprite: every icon and the logo live here once and are
+     referenced with <use href="#id">. No icon font, no network.
+     ============================================================ -->
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="markInk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E3C88E" />
+      <stop offset="33%" stop-color="#D9BC82" />
+      <stop offset="45%" stop-color="#2F5140" />
+      <stop offset="72%" stop-color="#33553F" />
+      <stop offset="100%" stop-color="#7E9A80" />
+    </linearGradient>
+    <linearGradient id="heroRing" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D8B76C" stop-opacity=".15" />
+      <stop offset="28%" stop-color="#E7C983" stop-opacity=".95" />
+      <stop offset="62%" stop-color="#D9B871" stop-opacity=".85" />
+      <stop offset="100%" stop-color="#C9A44C" stop-opacity=".2" />
+    </linearGradient>
+    <radialGradient id="heroGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#DCE7C6" stop-opacity=".55" />
+      <stop offset="55%" stop-color="#B9CBAA" stop-opacity=".18" />
+      <stop offset="100%" stop-color="#B9CBAA" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+
+  <!-- logo: infinity ribbon. Left lobe crosses over the right; gold sweeps the top-left arc. -->
+  <symbol id="logo-mark" viewBox="0 0 33 21">
+    <defs>
+      <linearGradient id="markGold" x1="15" y1="3" x2="2" y2="19" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#B9A469" /><stop offset="16%" stop-color="#D9BB77" />
+        <stop offset="34%" stop-color="#DCC083" /><stop offset="50%" stop-color="#C9A44C" />
+        <stop offset="66%" stop-color="#5C7355" /><stop offset="82%" stop-color="#2C4B3A" />
+        <stop offset="100%" stop-color="#2A4A37" />
+      </linearGradient>
+      <linearGradient id="markGreen" x1="18" y1="3" x2="31" y2="19" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#2C4B3A" /><stop offset="55%" stop-color="#33553F" />
+        <stop offset="100%" stop-color="#7E9A80" />
+      </linearGradient>
+    </defs>
+    <path d="M18.00 7.80L18.21 7.39L18.44 7.00L18.71 6.62L19.00 6.27L19.31 5.94L19.65 5.63L20.01 5.34L20.39 5.09L20.78 4.86L21.19 4.65L21.62 4.48L22.05 4.34L22.50 4.23L22.95 4.16L23.40 4.11L23.86 4.10L24.32 4.12L24.77 4.17L25.22 4.26L25.67 4.38L26.10 4.53L26.52 4.71L26.93 4.92L27.32 5.15L27.69 5.42L28.04 5.71L28.37 6.02L28.68 6.36L28.97 6.72L29.22 7.10L29.45 7.50L29.65 7.91L29.82 8.33L29.96 8.77L30.07 9.21L30.15 9.66L30.19 10.12L30.20 10.58L30.18 11.03L30.12 11.49L30.04 11.94L29.92 12.38L29.77 12.81L29.59 13.23L29.38 13.64L29.14 14.03L28.87 14.40L28.58 14.75L28.26 15.09L27.93 15.39L27.57 15.67L27.19 15.93L26.79 16.16L26.38 16.36L25.95 16.53L25.52 16.67L25.07 16.77L24.62 16.85L24.16 16.89L23.71 16.90L23.25 16.88L22.80 16.82L22.35 16.73L21.91 16.61L21.47 16.46L21.05 16.28L20.65 16.07L20.26 15.83L19.89 15.56L19.53 15.27L19.20 14.95L18.90 14.61" fill="none" stroke="url(#markGreen)" stroke-width="5.7" stroke-linecap="round" />
+    <path d="M15.00 7.80L14.79 7.39L14.56 7.00L14.29 6.62L14.00 6.27L13.69 5.94L13.35 5.63L12.99 5.34L12.61 5.09L12.22 4.86L11.81 4.65L11.38 4.48L10.95 4.34L10.50 4.23L10.05 4.16L9.60 4.11L9.14 4.10L8.68 4.12L8.23 4.17L7.78 4.26L7.33 4.38L6.90 4.53L6.48 4.71L6.07 4.92L5.68 5.15L5.31 5.42L4.96 5.71L4.63 6.02L4.32 6.36L4.03 6.72L3.78 7.10L3.55 7.50L3.35 7.91L3.18 8.33L3.04 8.77L2.93 9.21L2.85 9.66L2.81 10.12L2.80 10.58L2.82 11.03L2.88 11.49L2.96 11.94L3.08 12.38L3.23 12.81L3.41 13.23L3.62 13.64L3.86 14.03L4.13 14.40L4.42 14.75L4.74 15.09L5.07 15.39L5.43 15.67L5.81 15.93L6.21 16.16L6.62 16.36L7.05 16.53L7.48 16.67L7.93 16.77L8.38 16.85L8.84 16.89L9.29 16.90L9.75 16.88L10.20 16.82L10.65 16.73L11.09 16.61L11.53 16.46L11.95 16.28L12.35 16.07L12.74 15.83L13.11 15.56L13.47 15.27L13.80 14.95L14.10 14.61" fill="none" stroke="url(#markGold)" stroke-width="5.7" stroke-linecap="round" />
+  </symbol>
+
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 3.1 3.3 10.3A1.7 1.7 0 0 0 2.7 11.6v7.8A1.6 1.6 0 0 0 4.3 21h4.6v-5.3a3.1 3.1 0 0 1 6.2 0V21h4.6a1.6 1.6 0 0 0 1.6-1.6v-7.8a1.7 1.7 0 0 0-.6-1.3z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.6C10.3 5 8.1 4.3 4.4 4.3v13.3c3.7 0 5.9.7 7.6 2.3 1.7-1.6 3.9-2.3 7.6-2.3V4.3c-3.7 0-5.9.7-7.6 2.3Z"/><path d="M12 6.6v13.3"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.6"/><path d="M3.6 12h16.8"/><path d="M12 3.4c2.4 2.3 3.6 5.3 3.6 8.6s-1.2 6.3-3.6 8.6c-2.4-2.3-3.6-5.3-3.6-8.6S9.6 5.7 12 3.4Z"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.4" y="5.2" width="17.2" height="15.4" rx="3.4"/><path d="M8.2 3.4v3.2M15.8 3.4v3.2M3.4 10.2h17.2"/><path d="M7.7 13.9h2.3M14 13.9h2.3M7.7 17.3h2.3M14 17.3h2.3" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M10.6 3.4 12.2 8l4.6 1.6-4.6 1.6-1.6 4.6-1.6-4.6L4.4 9.6 9 8z"/><path d="M17.9 14.3l.85 2.4 2.4.85-2.4.85-.85 2.4-.85-2.4-2.4-.85 2.4-.85z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.6 11.7c0 4.1-3.8 7.4-8.6 7.4-1 0-2-.14-2.9-.4l-4.6 1.6 1.3-3.6a7 7 0 0 1-2.4-5.4c0-4.1 3.8-7.4 8.6-7.4s8.6 3.3 8.6 7.4Z"/><circle cx="8.4" cy="11.8" r=".95" fill="currentColor" stroke="none"/><circle cx="12" cy="11.8" r=".95" fill="currentColor" stroke="none"/><circle cx="15.6" cy="11.8" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-quiz" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.8 5.2h10.4a1.6 1.6 0 0 1 1.6 1.6v12.6a1.6 1.6 0 0 1-1.6 1.6H6.8a1.6 1.6 0 0 1-1.6-1.6V6.8a1.6 1.6 0 0 1 1.6-1.6Z"/><path d="M9.2 3.2h5.6v3H9.2z"/><path d="m8.8 12.1 1.8 1.8 3.3-3.6"/><path d="M8.8 17.1h6.4"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M5.4 20V12.4M12 20V4.8M18.6 20v-6.4" stroke-linecap="round"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M20.6 12a8.6 8.6 0 1 1-2.7-6.2"/><path d="M20.9 3.9v4.4h-4.4" stroke-linecap="round"/><path d="M12 7.9v4.4l3.1 1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.1"/><path d="M19.1 14.5a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.88.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.88 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.88l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.88.34H9.1a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.88-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.88V9.1a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.56 1.03z"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24">
+    <g transform="rotate(-6 12 13)">
+      <rect x="7.0" y="7.6" width="2.1" height="6.0" rx="1.05" fill="#EFB65A" stroke="#C9902F" stroke-width=".7"/>
+      <rect x="9.7" y="5.6" width="2.1" height="8.0" rx="1.05" fill="#F2BE68" stroke="#C9902F" stroke-width=".7"/>
+      <rect x="12.4" y="6.0" width="2.1" height="7.6" rx="1.05" fill="#EFB65A" stroke="#C9902F" stroke-width=".7"/>
+      <rect x="15.0" y="7.4" width="2.0" height="6.2" rx="1.0" fill="#E8AC4E" stroke="#C9902F" stroke-width=".7"/>
+      <rect x="3.0" y="12.0" width="2.1" height="5.6" rx="1.05" transform="rotate(-44 4.05 14.8)" fill="#E8AC4E" stroke="#C9902F" stroke-width=".7"/>
+      <path d="M6.6 11.4h10.9c.9 0 1.6.7 1.6 1.6v2.9c0 2.7-2.2 4.9-4.9 4.9h-4.3c-2.7 0-4.9-2.2-4.9-4.9v-2.7c0-1 .7-1.8 1.6-1.8z" fill="#F2BE68" stroke="#C9902F" stroke-width=".7"/>
+    </g>
+  </symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0L7 9m5-5 5 5"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13"/><path d="M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-doc" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h6M10 16h6"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18.2 8.9a6.2 6.2 0 1 0-12.4 0c0 5.1-2.1 6.6-2.1 6.6h16.6s-2.1-1.5-2.1-6.6Z"/><path d="M13.8 19.2a2.1 2.1 0 0 1-3.6 0"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4.6 12h14.6M13.2 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6.4 9.6 5.6 5.6 5.6-5.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.4 12.6 4.4 4.4L18.8 7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4" fill="currentColor" stroke="none"/><path d="m7.8 12.2 2.9 2.9 5.4-5.9" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8.6 5.8v12.4L19 12z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-coffee" viewBox="0 0 24 24"><path d="M3.9 8.4h12v6.4a4 4 0 0 1-4 4H7.9a4 4 0 0 1-4-4Z"/><path d="M15.9 9.9h1.9a2.8 2.8 0 0 1 0 5.6h-1.9"/><path d="M7.4 3.7v1.9M11 3.1v2.2M14.6 3.7v1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-dna" viewBox="0 0 24 24"><path d="M8.6 3.2c0 5.4 6.8 5.4 6.8 8.8s-6.8 3.4-6.8 8.8" stroke-linecap="round"/><path d="M15.4 3.2c0 5.4-6.8 5.4-6.8 8.8s6.8 3.4 6.8 8.8" stroke-linecap="round"/><path d="M9.4 7.4h5.2M9.4 16.6h5.2M8.6 12h6.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-sigma" viewBox="0 0 24 24"><path d="M18.4 5.6H6.2l5.8 6.4-5.8 6.4h12.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-books" viewBox="0 0 24 24"><g stroke-linejoin="round"><rect x="3.9" y="14.6" width="16.2" height="3.5" rx="1.1" transform="rotate(-1.5 12 16.4)"/><rect x="4.7" y="10.4" width="14.6" height="3.4" rx="1.1" transform="rotate(1.6 12 12.1)"/><rect x="4.1" y="6.2" width="15.8" height="3.4" rx="1.1" transform="rotate(-1.2 12 7.9)"/><path d="M9.2 7.9v1.2M15.4 16.3v1.1" stroke-width="1.4"/></g></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3.4 8.6 4.6-8.6 4.6L3.4 8z" stroke-linejoin="round"/><path d="m4.4 12.3 7.6 4 7.6-4M4.4 16.2l7.6 4 7.6-4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4" fill="currentColor" stroke="none"/><path d="M12 6.9v5.6" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="16.5" r="1.2" fill="#fff" stroke="none"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.4" r="7.4"/><path d="M12 9.9v3.5l2.3 1.6" stroke-linecap="round"/><path d="M9.4 3.4h5.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.1"/><path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.7"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.7 2.2c-.8.45-1.2 1.1-1.2 2v.3" stroke-linecap="round"/><circle cx="12" cy="17" r=".95" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.4M6.2 11.2 12 5.4l5.8 5.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" stroke-linecap="round"/></symbol>
+  <symbol id="i-signout" viewBox="0 0 24 24"><path d="M14.6 4.4h3.2a1.6 1.6 0 0 1 1.6 1.6v12a1.6 1.6 0 0 1-1.6 1.6h-3.2" stroke-linecap="round"/><path d="M9.4 8.2 5.6 12l3.8 3.8M5.6 12h9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><path d="M20.2 12a8.2 8.2 0 1 1-2.4-5.8" stroke-linecap="round"/><path d="M20.6 4.2v4.3h-4.3" stroke-linecap="round"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M9.4 6.6c-3 1.3-4.6 3.6-4.6 6.9v4h5.1v-5.2H7.4c0-2 .7-3.4 2.4-4.2z" stroke-linejoin="round"/><path d="M19.2 6.6c-3 1.3-4.6 3.6-4.6 6.9v4h5.1v-5.2h-2.5c0-2 .7-3.4 2.4-4.2z" stroke-linejoin="round"/></symbol>
+</svg>
+
+<!-- soft sage arcs behind everything -->
+<div class="page-art" aria-hidden="true">
+  <span class="page-art__arc page-art__arc--tr1"></span>
+  <span class="page-art__arc page-art__arc--tr2"></span>
+  <span class="page-art__arc page-art__arc--bl1"></span>
+  <span class="page-art__arc page-art__arc--bl2"></span>
+</div>
+
+<div class="app" id="app">
+
+  <!-- ==========================================================
+       SCREEN 1 — registration
+       ========================================================== -->
+  <section class="screen screen--auth is-active" id="screen-auth" aria-label="Account">
+    <div class="auth">
+      <div class="auth__aside">
+        <div class="auth__art" aria-hidden="true">
+          <span class="auth__blob auth__blob--1"></span>
+          <span class="auth__blob auth__blob--2"></span>
+          <span class="auth__spark auth__spark--1">✦</span>
+          <span class="auth__spark auth__spark--2">✦</span>
+          <span class="auth__spark auth__spark--3">✧</span>
+        </div>
+        <span class="brand brand--light">
+          <svg class="brand__mark" viewBox="1.4 0.4 35.2 21.2" aria-hidden="true"><use href="#logo-mark" /></svg>
+          <span class="brand__word">tabsit</span>
+        </span>
+        <div class="auth__pitch">
+          <h1>Study less.<br /><em>Remember more.</em></h1>
+          <p>Tabsit turns your own material into a plan you can follow, then checks what you actually know.</p>
+        </div>
+        <ul class="auth__points">
+          <li><svg class="ic" aria-hidden="true"><use href="#i-book" /></svg> Answers come with the page they came from</li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-chart" /></svg> Mastery per topic, not per subject</li>
+          <li><svg class="ic" aria-hidden="true"><use href="#i-calendar" /></svg> A plan that fits the hours you have</li>
+        </ul>
+      </div>
+
+      <div class="auth__panel">
+        <form class="authform" id="authForm" novalidate>
+          <span class="authform__eyebrow">Welcome</span>
+          <h2 class="authform__title" id="authTitle">Create your account</h2>
+          <p class="authform__sub" id="authSub">Your name, an email and a password. Your material, quizzes and plan belong to this account only.</p>
+
+          <div class="field" id="nameField">
+            <label for="nameInput">Your name</label>
+            <input id="nameInput" name="name" type="text" autocomplete="given-name" placeholder="Hager" aria-describedby="nameErr" />
+            <p class="field__err" id="nameErr" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="emailInput">Email</label>
+            <input id="emailInput" name="email" type="email" autocomplete="email" placeholder="you@example.com" aria-describedby="emailErr" />
+            <p class="field__err" id="emailErr" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="passwordInput">Password</label>
+            <input id="passwordInput" name="password" type="password" autocomplete="new-password" placeholder="At least 8 characters" aria-describedby="passwordErr" />
+            <p class="field__err" id="passwordErr" hidden></p>
+          </div>
+
+          <p class="field__err" id="authErr" role="alert" hidden></p>
+
+          <button class="btn btn--primary btn--wide" type="submit" id="authSubmit">
+            Start studying
+            <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
+          </button>
+          <p class="authform__fine" id="authSwitch">Already have an account? <button type="button" class="authform__link" id="authModeToggle">Sign in</button></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==========================================================
+       SCREEN 2 — dashboard
+       ========================================================== -->
+  <div class="screen screen--app" id="screen-app" hidden>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar__art" aria-hidden="true">
+        <span class="sidebar__arc sidebar__arc--1"></span>
+        <span class="sidebar__arc sidebar__arc--2"></span>
+        <span class="sidebar__arc sidebar__arc--3"></span>
+      </div>
+
+      <span class="brand">
+        <svg class="brand__mark" viewBox="1.4 0.4 35.2 21.2" aria-hidden="true"><use href="#logo-mark" /></svg>
+        <span class="brand__word">tabsit</span>
+      </span>
+
+      <nav class="nav" id="nav" aria-label="Main">
+        <span class="nav__pill" id="navPill" aria-hidden="true"></span>
+        <button class="nav__item is-active" type="button" data-nav="home"><svg class="ic" aria-hidden="true"><use href="#i-home" /></svg><span>Home</span></button>
+        <button class="nav__item" type="button" data-nav="subjects"><svg class="ic" aria-hidden="true"><use href="#i-book" /></svg><span>My Subjects</span></button>
+        <button class="nav__item" type="button" data-nav="planner"><svg class="ic" aria-hidden="true"><use href="#i-calendar" /></svg><span>Study Planner</span></button>
+        <button class="nav__item" type="button" data-nav="tutor"><svg class="ic" aria-hidden="true"><use href="#i-sparkles" /></svg><span>AI Tutor</span></button>
+        <button class="nav__item" type="button" data-nav="ask"><svg class="ic" aria-hidden="true"><use href="#i-chat" /></svg><span>Ask Tabsit</span></button>
+        <button class="nav__item" type="button" data-nav="quiz"><svg class="ic" aria-hidden="true"><use href="#i-quiz" /></svg><span>Quiz</span></button>
+        <button class="nav__item" type="button" data-nav="profile"><svg class="ic" aria-hidden="true"><use href="#i-chart" /></svg><span>Learning Profile</span></button>
+        <button class="nav__item" type="button" data-nav="history"><svg class="ic" aria-hidden="true"><use href="#i-history" /></svg><span>History</span></button>
+        <button class="nav__item" type="button" data-nav="settings"><svg class="ic" aria-hidden="true"><use href="#i-gear" /></svg><span>Settings</span></button>
+              </nav>
+
+      <div class="sidebar__foot">
+                <div class="userchip" id="userChip">
+          <button class="userchip__btn" type="button" id="userBtn" aria-haspopup="menu" aria-expanded="false">
+            <span class="avatar" id="avatar" aria-hidden="true">
+              <svg viewBox="0 0 44 44" aria-hidden="true">
+                <circle cx="22" cy="22" r="22" fill="#DCE3D3" />
+                <path d="M22 8.6c-5.6 0-9.4 3.9-9.4 9.3v3.6c0 1.6.3 2.9.9 4h17c.6-1.1.9-2.4.9-4v-3.6c0-5.4-3.8-9.3-9.4-9.3z" fill="#2F5140" />
+                <circle cx="22" cy="20.4" r="6.6" fill="#E9C7A6" />
+                <path d="M15.2 19.6c0-3.9 3-6.9 6.8-6.9s6.8 3 6.8 6.9c-1.9-1.4-4.2-2.1-6.8-2.1s-4.9.7-6.8 2.1z" fill="#2F5140" />
+                <path d="M6.4 44c1.4-6.9 7.7-10.9 15.6-10.9S36.2 37.1 37.6 44z" fill="#2F5140" />
+              </svg>
+            </span>
+            <span class="userchip__name" id="userName"></span>
+            <svg class="ic userchip__chev" aria-hidden="true"><use href="#i-chevron" /></svg>
+          </button>
+          <div class="menu" id="userMenu" role="menu" hidden>
+            <button class="menu__item" type="button" role="menuitem" id="signOutBtn"><svg class="ic" aria-hidden="true"><use href="#i-signout" /></svg>Sign out</button>
+            <button class="menu__item" type="button" role="menuitem" id="resetBtn"><svg class="ic" aria-hidden="true"><use href="#i-reset" /></svg>Back to today</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+    <div class="scrim" id="scrim" hidden></div>
+
+    <main class="main" id="main">
+      <header class="topbar">
+        <button class="iconbtn topbar__menu" type="button" id="menuBtn" aria-label="Open menu"><svg class="ic" aria-hidden="true"><use href="#i-menu" /></svg></button>
+        <div class="topbar__greet">
+          <h1 class="greeting" id="greeting">Welcome <span class="greeting__wave" id="greetingWave" aria-hidden="true"><svg class="hand" aria-hidden="true"><use href="#i-hand" /></svg></span></h1>
+          <p class="greeting__sub" id="greetingSub">Here's where your learning stands today.</p>
+        </div>
+
+        <div class="topbar__actions">
+          <div class="pop-wrap">
+            <button class="iconbtn iconbtn--bell" type="button" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Notifications">
+              <svg class="ic" aria-hidden="true"><use href="#i-bell" /></svg>
+              <span class="bell__dot" id="bellDot" hidden></span>
+            </button>
+            <div class="popover popover--notif" id="notifPop" hidden role="dialog" aria-label="Notifications">
+              <p class="popover__title">Notifications</p>
+              <ul class="notif__list" id="notifList"></ul>
+            </div>
+          </div>
+
+          <div class="pop-wrap">
+            <button class="datechip" type="button" id="dateChip" aria-haspopup="dialog" aria-expanded="false">
+              <svg class="ic datechip__cal" aria-hidden="true"><use href="#i-calendar" /></svg>
+              <span id="dateChipLabel">Today</span>
+              <svg class="ic datechip__chev" aria-hidden="true"><use href="#i-chevron" /></svg>
+            </button>
+            <div class="popover popover--cal" id="calPop" hidden role="dialog" aria-label="Pick a date">
+              <div class="cal__head">
+                <button class="cal__nav" type="button" id="calPrev" aria-label="Previous month"><svg class="ic" style="transform:rotate(90deg)" aria-hidden="true"><use href="#i-chevron" /></svg></button>
+                <p class="cal__month" id="calMonth">December 2026</p>
+                <button class="cal__nav" type="button" id="calNext" aria-label="Next month"><svg class="ic" style="transform:rotate(-90deg)" aria-hidden="true"><use href="#i-chevron" /></svg></button>
+              </div>
+              <div class="cal__dow"><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span></div>
+              <div class="cal__grid" id="calGrid"></div>
+              <button class="cal__today" type="button" id="calToday">Jump to today</button>
+            </div>
+          </div>
+
+        </div>
+      </header>
+
+      <section class="hero" id="hero" aria-labelledby="heroTitle">
+        <div class="hero__glow" aria-hidden="true"></div>
+        <div class="hero__art" aria-hidden="true">
+          <svg class="hero__book" viewBox="0 0 210 150" fill="none">
+            <ellipse cx="104" cy="96" rx="74" ry="30" fill="url(#heroGlow)" />
+            <ellipse cx="104" cy="112" rx="52" ry="10" fill="#1F3327" opacity=".45" />
+            <ellipse cx="104" cy="104" rx="76" ry="19" stroke="url(#heroRing)" stroke-width="2" transform="rotate(-5 104 104)" />
+            <!-- dark green cover -->
+            <path d="M104 58c-11-8-26-12-45-12 0 20 0 38 0 56 19 0 34 4 45 12 11-8 26-12 45-12V46c-19 0-34 4-45 12z" fill="#2A4436" />
+            <!-- page blocks -->
+            <path d="M104 55c-10-8-25-12-43-12v52c18 0 33 4 43 12z" fill="#F6EEDA" />
+            <path d="M104 55c10-8 25-12 43-12v52c-18 0-33 4-43 12z" fill="#FCF6E7" />
+            <path d="M104 55c-9-6-21-10-35-11 12 3 21 8 27 15z" fill="#E7DCC0" />
+            <path d="M104 55c9-6 21-10 35-11-12 3-21 8-27 15z" fill="#EFE6CD" />
+            <!-- stacked page edges -->
+            <path d="M61 43c2.5.2 5 .6 7.2 1.2M61 46.5c2.5.2 5 .6 7.2 1.2M61 50c2.5.2 5 .6 7.2 1.2" stroke="#DCCFAE" stroke-width="1" stroke-linecap="round" />
+            <path d="M147 43c-2.5.2-5 .6-7.2 1.2M147 46.5c-2.5.2-5 .6-7.2 1.2M147 50c-2.5.2-5 .6-7.2 1.2" stroke="#DCCFAE" stroke-width="1" stroke-linecap="round" />
+            <!-- spine shadow -->
+            <path d="M104 55v52" stroke="#D6C7A4" stroke-width="1.4" />
+            <path d="M104 55c-2 4-3 9-3 15v37c1.4.6 2.4 1.2 3 1.8z" fill="#EFE4C8" opacity=".8" />
+            <!-- faint text lines -->
+            <path d="M70 62c8 0 15 1.6 21 4.4M70 68c8 0 15 1.6 21 4.4M70 74c8 0 15 1.6 21 4.4M70 80c8 0 15 1.6 21 4.4" stroke="#E2D6B8" stroke-width="1" stroke-linecap="round" />
+            <path d="M138 62c-8 0-15 1.6-21 4.4M138 68c-8 0-15 1.6-21 4.4M138 74c-8 0-15 1.6-21 4.4M138 80c-8 0-15 1.6-21 4.4" stroke="#E9DEC2" stroke-width="1" stroke-linecap="round" />
+            <!-- sparkles -->
+            <path d="M41 44l1.6 4.6 4.6 1.6-4.6 1.6L41 56.4l-1.6-4.6-4.6-1.6 4.6-1.6z" fill="#F1DCA4" />
+            <path d="M167 36l1.9 5.4 5.4 1.9-5.4 1.9-1.9 5.4-1.9-5.4-5.4-1.9 5.4-1.9z" fill="#F5E3B4" />
+            <path d="M28 84l1.2 3.4 3.4 1.2-3.4 1.2L28 93.2l-1.2-3.4-3.4-1.2 3.4-1.2z" fill="#EBD69C" />
+            <circle cx="152" cy="20" r="1.7" fill="#F3E0B0" />
+            <circle cx="60" cy="24" r="1.3" fill="#EFDCA8" />
+            <circle cx="186" cy="72" r="1.2" fill="#EFDCA8" />
+          </svg>
+          <span class="hero__star hero__star--1">✦</span>
+          <span class="hero__star hero__star--2">✦</span>
+          <span class="hero__star hero__star--3">✧</span>
+        </div>
+
+        <div class="hero__rule" aria-hidden="true"></div>
+
+        <div class="hero__body">
+          <p class="hero__eyebrow" id="heroEyebrow">Your next step</p>
+          <h2 class="hero__title" id="heroTitle">Preparing your day…</h2>
+          <p class="hero__meta" id="heroMeta"></p>
+        </div>
+
+        <button class="btn btn--cream hero__cta" type="button" id="heroCta">
+          Continue learning
+          <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg>
+        </button>
+      </section>
+
+      <div class="grid grid--2">
+        <!-- Today's plan -->
+        <section class="card card--plan" id="planCard" aria-labelledby="planTitle">
+          <div class="card__head">
+            <h2 class="card__title" id="planTitle"><svg class="ic" aria-hidden="true"><use href="#i-calendar" /></svg>Today's plan</h2>
+            <span class="tagline" id="planNote"></span>
+            <button class="pillbtn" type="button" id="tasksLeftBtn" aria-label="Tasks left">
+              <span id="tasksLeft">—</span>
+              <svg class="ic" aria-hidden="true"><use href="#i-chevron" /></svg>
+            </button>
+          </div>
+          <ol class="timeline stagger" id="timeline"></ol>
+                  </section>
+
+        <!-- Learning insights -->
+        <section class="card card--insights" id="insightsCard" aria-labelledby="insightsTitle">
+          <div class="card__head">
+            <h2 class="card__title" id="insightsTitle"><svg class="ic" aria-hidden="true"><use href="#i-chart" /></svg>Learning Insights</h2>
+                      </div>
+
+          <div class="insights__top">
+            <div class="donut-block">
+              <div class="donut" id="donut" tabindex="0" role="img" aria-label="Overall mastery" aria-labelledby="masteryTip">
+                <svg viewBox="0 0 132 132" aria-hidden="true">
+                  <circle class="donut__track" cx="66" cy="66" r="56" />
+                  <circle class="donut__value" id="donutValue" cx="66" cy="66" r="56" />
+                  <defs>
+                    <linearGradient id="donutGrad" x1="0" y1="0" x2="0.6" y2="1">
+                      <stop offset="0%" stop-color="#8FA98A" /><stop offset="38%" stop-color="#3E6449" /><stop offset="72%" stop-color="#2C4635" /><stop offset="100%" stop-color="#C9C79B" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+                <div class="donut__center">
+                  <span class="donut__num" id="masteryNum">—</span>
+                  <span class="donut__label">Overall<br />Mastery</span>
+                </div>
+                <div class="tip" id="masteryTip" role="tooltip"></div>
+              </div>
+              <p class="donut__delta" id="masteryDelta"></p>
+            </div>
+
+            <div class="review" id="reviewBlock">
+              <h3 class="review__title"><svg class="ic review__warn" aria-hidden="true"><use href="#i-warn" /></svg>Concepts Needing Review</h3>
+              <ul class="review__list stagger" id="reviewList"></ul>
+              <button class="btn btn--soft" type="button" id="reviewBtn">Review Now <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></button>
+            </div>
+          </div>
+
+          <div class="smart" id="smartRec">
+            <svg class="smart__spark" aria-hidden="true"><use href="#i-sparkles" /></svg>
+            <div class="smart__text">
+              <p class="smart__kicker">Smart Recommendation</p>
+              <p class="smart__body" id="smartBody"></p>
+            </div>
+            <div class="smart__cards" aria-hidden="true">
+              <span class="smart__card smart__card--back"></span>
+              <span class="smart__card smart__card--mid">
+                <svg viewBox="0 0 46 58" class="smart__paper"><rect x="0" y="0" width="46" height="58" rx="6" fill="#FBF3E2" /><circle cx="15" cy="17" r="8.5" fill="#E7DCC0" /><path d="M27 13h11M27 20h9" stroke="#E4DBC5" stroke-width="2.2" stroke-linecap="round" /><path d="M8 34h30M8 42h22" stroke="#E9E1CC" stroke-width="2.2" stroke-linecap="round" /><rect x="8" y="48" width="12" height="4" rx="2" fill="#DDE3D3" /></svg>
+              </span>
+              <span class="smart__card smart__card--front"><svg class="ic"><use href="#i-play" /></svg></span>
+            </div>
+            <button class="btn btn--dark smart__cta" type="button" id="openTutorBtn">Open Tutor <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Your subjects -->
+      <section class="card" id="subjectsCard" aria-labelledby="subjectsTitle">
+        <div class="card__head">
+          <h2 class="card__title" id="subjectsTitle"><svg class="ic" aria-hidden="true"><use href="#i-layers" /></svg>Your Subjects</h2>
+          <a class="link" href="#" id="subjectsLink">View All <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></a>
+        </div>
+        <div class="subjects stagger" id="subjectGrid"></div>
+      </section>
+
+      <!-- Recent activity -->
+      <section class="card" id="activityCard" aria-labelledby="activityTitle">
+        <div class="card__head">
+          <h2 class="card__title" id="activityTitle"><svg class="ic" aria-hidden="true"><use href="#i-history" /></svg>Recent Activity</h2>
+          <a class="link" href="#" id="historyLink">See History <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></a>
+        </div>
+        <div class="activity stagger" id="activityList"></div>
+      </section>
+
+      <!-- ===================== SUBJECTS ===================== -->
+      <section class="view" id="view-subjects" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Subjects</h2>
+            <p>Every subject keeps its own PDFs, questions and mastery.</p>
+          </div>
+          <div class="viewhead__actions">
+            <button class="btn btn--primary" type="button" id="newSubjectBtn">New subject <svg class="ic" aria-hidden="true"><use href="#i-plus" /></svg></button>
+          </div>
+        </header>
+        <form class="card newsubject" id="newSubjectForm" hidden>
+          <label class="field"><span>Subject name</span>
+            <input id="subjectName" name="name" type="text" required maxlength="120" dir="auto" placeholder="مقدمة في الشبكات العصبية">
+          </label>
+          <div class="formrow">
+            <button class="btn btn--dark" type="submit">Create subject</button>
+            <button class="btn btn--soft" type="button" id="cancelSubject">Cancel</button>
+          </div>
+        </form>
+        <div class="subjgrid" id="subjectList"></div>
+      </section>
+
+      <!-- ===================== ONE SUBJECT ===================== -->
+      <section class="view" id="view-subject" hidden>
+        <header class="viewhead">
+          <div>
+            <button class="link back" type="button" id="backToSubjects">All subjects</button>
+            <h2 id="subjectTitle" dir="auto">Subject</h2>
+            <p id="subjectSub"></p>
+          </div>
+          <div class="viewhead__actions">
+            <button class="btn btn--soft" type="button" id="openAsk">Ask a question</button>
+            <button class="btn btn--primary" type="button" id="openQuiz">Start a quiz</button>
+          </div>
+        </header>
+        <section class="card">
+          <div class="card__head">
+            <h3 class="card__title">Material</h3>
+            <span class="tagline" id="matCount"></span>
+          </div>
+          <form class="upload" id="uploadForm">
+            <label class="filebtn" for="pdfInput">Choose a PDF or an image <svg class="ic" aria-hidden="true"><use href="#i-upload" /></svg></label>
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/webp,.webp" hidden>
+            <span class="upload__name" id="uploadName">No file chosen</span>
+            <span class="upload__vision">
+              <label for="visionMode">Read images</label>
+              <select id="visionMode" aria-label="Reading images in this file">
+                <option value="auto" selected>Auto</option>
+                <option value="always">Always</option>
+                <option value="off">Off</option>
+              </select>
+            </span>
+            <button class="btn btn--dark" type="submit" id="uploadBtn">Upload</button>
+          </form>
+          <ul class="mats" id="materialList"></ul>
+        </section>
+      </section>
+
+      <!-- ===================== PLANNER ===================== -->
+      <section class="view" id="view-planner" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Study Planner</h2>
+            <p>Your tasks and exams, the hours you can study, and a plan you approve before it becomes your schedule.</p>
+            <p class="tagline" id="plannerCount"></p>
+          </div>
+        </header>
+
+        <section class="card">
+          <h3>What you have to do</h3>
+          <ul class="plist stagger" id="plannerTasks"></ul>
+          <ul class="plist stagger" id="plannerExams"></ul>
+          <form class="formgrid" id="taskForm">
+            <label class="field"><span>Task</span>
+              <input id="taskTitle" type="text" required maxlength="200" dir="auto" placeholder="واجب قواعد البيانات">
+            </label>
+            <label class="field"><span>Due</span>
+              <input id="taskDeadline" type="date" required>
+            </label>
+            <label class="field"><span>Minutes needed</span>
+              <input id="taskMinutes" type="number" min="15" max="100000" step="15" value="120" required>
+            </label>
+            <button class="btn btn--dark" type="submit" id="taskBtn">Add task</button>
+          </form>
+          <form class="formgrid" id="examForm">
+            <label class="field"><span>Exam</span>
+              <input id="examTitle" type="text" required maxlength="200" dir="auto" placeholder="امتحان تعلم الآلة">
+            </label>
+            <label class="field"><span>Starts</span>
+              <input id="examAt" type="datetime-local" required>
+            </label>
+            <label class="field"><span>Preparation minutes</span>
+              <input id="examPrep" type="number" min="0" max="100000" step="15" value="180" required>
+            </label>
+            <button class="btn btn--dark" type="submit" id="examBtn">Add exam</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h3>When you can study</h3>
+          <p class="muted" id="availabilitySummary">No hours saved yet.</p>
+          <div class="days" id="availDays"></div>
+          <form class="formgrid" id="availabilityForm">
+            <label class="field"><span>From</span>
+              <input id="availStart" type="time" value="18:00" required>
+            </label>
+            <label class="field"><span>To</span>
+              <input id="availEnd" type="time" value="22:00" required>
+            </label>
+            <button class="btn btn--soft" type="submit" id="availBtn">Save for the checked days</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <h3>Your sessions</h3>
+          <p class="muted">How long one study block is, the break between two blocks, and the most you want to study in a day. Every plan is built from these.</p>
+          <form class="formgrid" id="prefsForm">
+            <label class="field"><span>Session</span>
+              <input id="prefSession" type="number" min="15" max="180" step="5" value="60" required>
+            </label>
+            <label class="field"><span>Break</span>
+              <input id="prefBreak" type="number" min="0" max="60" step="5" value="15" required>
+            </label>
+            <label class="field"><span>Most in a day</span>
+              <input id="prefMaxDaily" type="number" min="30" max="720" step="15" value="240" required>
+            </label>
+            <button class="btn btn--soft" type="submit" id="prefsBtn">Save session settings</button>
+          </form>
+        </section>
+
+        <section class="card">
+          <div class="formrow">
+            <button class="btn btn--primary" type="button" id="proposeBtn">Build a plan</button>
+            <span class="hint" id="plannerHint"></span>
+          </div>
+          <div id="plannerProposal"></div>
+        </section>
+
+        <section class="card">
+          <h3>Your schedule</h3>
+          <ul class="plist stagger" id="plannerSchedule"></ul>
+        </section>
+      </section>
+
+      <!-- ===================== TUTOR ===================== -->
+      <section class="view" id="view-tutor" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>AI Tutor</h2>
+            <p id="tutorSub">Ask for an explanation. The tutor picks a teaching strategy, answers from your own pages, and shows the passages it used.</p>
+          </div>
+        </header>
+        <form class="card" id="tutorForm">
+          <label class="field"><span>Subject</span>
+            <select id="tutorSubject"></select>
+          </label>
+          <label class="field"><span>What should it explain?</span>
+            <textarea id="tutorInput" rows="3" dir="auto" required maxlength="4000" placeholder="اشرحلي الـ backpropagation خطوة بخطوة"></textarea>
+          </label>
+          <div class="formrow">
+            <button class="btn btn--primary" type="submit" id="tutorBtn">Explain</button>
+            <button class="btn btn--soft" type="button" id="tutorClear">New conversation</button>
+            <span class="hint" id="tutorHint"></span>
+          </div>
+        </form>
+        <div id="tutorThread"></div>
+      </section>
+
+      <!-- ===================== ASK ===================== -->
+      <section class="view" id="view-ask" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Ask</h2>
+            <p id="askSub">Answers come only from your own material, with the page they came from.</p>
+          </div>
+        </header>
+        <form class="card" id="askForm">
+          <label class="field"><span>Subject</span>
+            <select id="askSubject"></select>
+          </label>
+          <label class="field"><span>Your question</span>
+            <textarea id="askInput" rows="3" dir="auto" required maxlength="2000" placeholder="ما هو معدل التعلم المستخدم في التدريب؟"></textarea>
+          </label>
+          <div class="formrow">
+            <button class="btn btn--primary" type="submit" id="askBtn">Ask</button>
+            <span class="hint" id="askHint"></span>
+          </div>
+        </form>
+        <div id="askResult"></div>
+      </section>
+
+      <!-- ===================== QUIZ ===================== -->
+      <section class="view" id="view-quiz" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Quiz</h2>
+            <p id="quizSub">Questions come only from this subject's pages. The answer stays hidden until you submit.</p>
+          </div>
+          <div class="viewhead__actions"><span class="tagline" id="quizProgress"></span></div>
+        </header>
+        <section class="card" id="quizCard">
+          <div class="quizstart" id="quizStart">
+            <div class="quizstart__form" id="quizStartForm">
+              <label class="field"><span>Subject</span>
+                <select id="quizSubject"></select>
+              </label>
+              <p class="muted">A short quiz, one question at a time. Wrong answers lower the mastery of the topic they came from.</p>
+              <button class="btn btn--primary" type="button" id="quizStartBtn">Generate quiz</button>
+              <p class="quizrefusal" id="quizRefusal" role="alert" hidden></p>
+            </div>
+            <div class="empty" id="quizEmpty" hidden>
+              <svg class="ic" aria-hidden="true"><use href="#i-layers" /></svg>
+              <strong>No subjects yet</strong>
+              <span>Create a subject and upload a PDF or a photo. The quiz is written from those pages only.</span>
+              <button class="btn btn--primary" type="button" id="quizEmptyBtn">Add a subject <svg class="ic" aria-hidden="true"><use href="#i-arrow" /></svg></button>
+            </div>
+          </div>
+          <div id="quizBody" hidden></div>
+        </section>
+        <div id="quizSummary" hidden></div>
+      </section>
+
+      <!-- ===================== HISTORY ===================== -->
+      <section class="view" id="view-history" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>History</h2>
+            <p>Every question you asked and every quiz you generated, newest first.</p>
+          </div>
+          <div class="viewhead__actions"><span class="tagline" id="historyCount"></span></div>
+        </header>
+        <section class="card">
+          <div class="activity" id="historyList"></div>
+        </section>
+      </section>
+
+      <!-- ===================== LEARNING PROFILE ===================== -->
+      <section class="view" id="view-profile" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Learning Profile</h2>
+            <p>Measured from your own quizzes: topic mastery, answers graded, and what still needs review.</p>
+          </div>
+          <div class="viewhead__actions"><span class="tagline" id="profileUpdated"></span></div>
+        </header>
+        <div id="profileBody"></div>
+      </section>
+
+      <section class="view" id="view-settings" hidden>
+        <header class="viewhead">
+          <div>
+            <h2>Settings</h2>
+            <p>How images are read, the account you are signed in with, and the data this app keeps for you.</p>
+          </div>
+        </header>
+
+        <section class="card">
+          <h3 class="card__title">Read images</h3>
+          <p class="muted">What happens to the pictures inside a file you upload: a slide that is a photo, a scanned page, a diagram.</p>
+          <div class="choices" id="readImagesChoices" role="radiogroup" aria-label="Read images">
+            <label class="choice"><input type="radio" name="readImages" value="off" /><span>Off — text only</span></label>
+            <label class="choice"><input type="radio" name="readImages" value="auto" /><span>Auto — only when a page has no text</span></label>
+            <label class="choice"><input type="radio" name="readImages" value="always" /><span>Always — read every image</span></label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h3 class="card__title">Account</h3>
+          <div class="facts" id="accountFacts"></div>
+        </section>
+
+        <section class="card">
+          <h3 class="card__title">This installation</h3>
+          <div class="facts" id="serverFacts"></div>
+        </section>
+
+        <section class="card card--danger">
+          <h3 class="card__title">Delete all my data</h3>
+          <p class="muted">Removes every subject, file, quiz, plan and question in your history. Your account and your password stay, so you can start again. This cannot be undone.</p>
+          <div class="dangerrow">
+            <input class="input" id="deleteConfirm" type="text" autocomplete="off" placeholder="Type: احذف بياناتي" />
+            <button class="btn btn--danger" type="button" id="deleteDataBtn" disabled>Delete everything</button>
+          </div>
+          <p class="muted" id="deleteHint"></p>
+        </section>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script type="module" src="assets/js/app.js"></script>
+</body>
+</html>
