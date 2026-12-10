@@ -119,6 +119,28 @@ class StudentRepository:
                 (password_hash, student_id),
             )
 
+    def set_email(self, student_id: str, email: str) -> Student:
+        """Move an account to another address. The address is the account key, so
+        one already in use is the same conflict sign-up reports."""
+        address = normalize_email(email)
+        with self._connection() as connection:
+            taken = connection.execute(
+                "SELECT 1 FROM students WHERE email = ? COLLATE NOCASE AND id != ?",
+                (address, student_id),
+            ).fetchone()
+            if taken:
+                raise ConflictError("يوجد حساب بنفس البريد الإلكتروني بالفعل. سجّل الدخول.")
+            connection.execute("UPDATE students SET email = ? WHERE id = ?", (address, student_id))
+        student = self.get(student_id)
+        assert student is not None
+        return student
+
+    def delete(self, student_id: str) -> bool:
+        """Remove the account. Every table it owns cascades with it."""
+        with self._connection() as connection:
+            cursor = connection.execute("DELETE FROM students WHERE id = ?", (student_id,))
+        return cursor.rowcount > 0
+
 
 def _to_student(row: sqlite3.Row) -> Student:
     return Student(

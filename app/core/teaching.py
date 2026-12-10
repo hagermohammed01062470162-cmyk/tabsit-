@@ -527,6 +527,31 @@ def plan_strategies(
     return StrategyPlan(tuple(steps[:limit]))
 
 
+def next_strategy(strategy_id: str) -> TeachingStrategy:
+    """The strategy a "explain it another way" request moves to.
+
+    The next one in the same family, in catalog order; after a family's last
+    strategy, the first of the next family; after the last family, the first.
+    """
+    current = get_strategy(strategy_id)
+    family = strategies_in(current.family)
+    position = family.index(current)
+    if position + 1 < len(family):
+        return family[position + 1]
+    family_ids = [item.id for item in FAMILIES]
+    following = family_ids[(family_ids.index(current.family) + 1) % len(family_ids)]
+    return strategies_in(following)[0]
+
+
+def requested_plan(strategy_id: str) -> StrategyPlan:
+    """A one-step plan for a strategy the student asked for, saying so.
+
+    The reason never claims the selector chose it: it reads "بطلب منك: <name>".
+    """
+    strategy = get_strategy(strategy_id)
+    return StrategyPlan((StrategyStep(strategy, f"بطلب منك: {strategy.name}"),))
+
+
 def prefixed_plan(plan: StrategyPlan, prefix: str) -> StrategyPlan:
     """The same plan with every reason prefixed, e.g. for the offline path."""
     return StrategyPlan(

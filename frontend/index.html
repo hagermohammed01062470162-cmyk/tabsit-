@@ -448,8 +448,10 @@
             <span class="tagline" id="matCount"></span>
           </div>
           <form class="upload" id="uploadForm">
-            <label class="filebtn" for="pdfInput">Choose a PDF or an image <svg class="ic" aria-hidden="true"><use href="#i-upload" /></svg></label>
-            <input id="pdfInput" type="file" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/webp,.webp" hidden>
+            <label class="filebtn" for="pdfInput">Choose files <svg class="ic" aria-hidden="true"><use href="#i-upload" /></svg></label>
+            <input id="pdfInput" type="file" accept="application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png,image/webp,.webp,image/heic,.heic,image/heif,.heif,.md,text/markdown,.txt,text/plain,.csv,text/csv,.xlsx,.docx,.pptx,.zip,application/zip" multiple hidden>
+            <label class="filebtn" for="cameraInput">Take a photo <svg class="ic" aria-hidden="true"><use href="#i-doc" /></svg></label>
+            <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
             <span class="upload__name" id="uploadName">No file chosen</span>
             <span class="upload__vision">
               <label for="visionMode">Read images</label>
@@ -460,6 +462,14 @@
               </select>
             </span>
             <button class="btn btn--dark" type="submit" id="uploadBtn">Upload</button>
+          </form>
+          <p class="tagline">PDF, images, md, txt, csv, xlsx, docx, pptx, or a zip of them.</p>
+          <div id="batchResult" dir="rtl" hidden></div>
+          <form class="formgrid" id="urlForm">
+            <label class="field"><span>Or import a page from a link</span>
+              <input id="urlInput" type="url" required maxlength="2048" dir="ltr" placeholder="https://">
+            </label>
+            <button class="btn btn--soft" type="submit" id="urlBtn">Import link</button>
           </form>
           <ul class="mats" id="materialList"></ul>
         </section>
@@ -489,6 +499,14 @@
             <label class="field"><span>Minutes needed</span>
               <input id="taskMinutes" type="number" min="15" max="100000" step="15" value="120" required>
             </label>
+            <label class="field"><span>Priority</span>
+              <select id="taskPriority" dir="rtl">
+                <option value="low">منخفض</option>
+                <option value="medium" selected>عادي</option>
+                <option value="high">مهم</option>
+                <option value="critical">حرج</option>
+              </select>
+            </label>
             <button class="btn btn--dark" type="submit" id="taskBtn">Add task</button>
           </form>
           <form class="formgrid" id="examForm">
@@ -496,7 +514,8 @@
               <input id="examTitle" type="text" required maxlength="200" dir="auto" placeholder="امتحان تعلم الآلة">
             </label>
             <label class="field"><span>Starts</span>
-              <input id="examAt" type="datetime-local" required>
+              <input id="examAt" type="datetime-local" required aria-describedby="examAtHint">
+              <small class="hint" id="examAtHint" dir="rtl">التاريخ والوقت مع بعض، مثال: <bdi dir="ltr">2026-12-17 18:00</bdi></small>
             </label>
             <label class="field"><span>Preparation minutes</span>
               <input id="examPrep" type="number" min="0" max="100000" step="15" value="180" required>
@@ -587,6 +606,7 @@
           <label class="field"><span>Subject</span>
             <select id="askSubject"></select>
           </label>
+          <label class="daytoggle" for="askAll"><input type="checkbox" id="askAll"> <span dir="rtl">ابحث في كل المواد</span></label>
           <label class="field"><span>Your question</span>
             <textarea id="askInput" rows="3" dir="auto" required maxlength="2000" placeholder="ما هو معدل التعلم المستخدم في التدريب؟"></textarea>
           </label>
@@ -639,6 +659,28 @@
           <div class="viewhead__actions"><span class="tagline" id="historyCount"></span></div>
         </header>
         <section class="card">
+          <form class="formgrid" id="historyFilters" role="search">
+            <label class="field"><span>Search</span>
+              <input id="historyQuery" type="search" maxlength="200" dir="auto" placeholder="ابحث في أسئلتك">
+            </label>
+            <label class="field"><span>Kind</span>
+              <select id="historyKind" dir="rtl">
+                <option value="">الكل</option>
+                <option value="ask">أسئلة</option>
+                <option value="quiz">اختبارات</option>
+                <option value="planner">خطة</option>
+              </select>
+            </label>
+            <label class="field"><span>Subject</span>
+              <select id="historySubject" dir="auto"></select>
+            </label>
+            <label class="field"><span>From</span>
+              <input id="historySince" type="date">
+            </label>
+            <label class="field"><span>To</span>
+              <input id="historyUntil" type="date">
+            </label>
+          </form>
           <div class="activity" id="historyList"></div>
         </section>
       </section>
@@ -664,6 +706,14 @@
         </header>
 
         <section class="card">
+          <h3 class="card__title">Appearance</h3>
+          <div class="choices" id="appearanceChoices" role="radiogroup" aria-label="Appearance">
+            <label class="choice"><input type="radio" name="appearance" value="light" /><span>فاتح</span></label>
+            <label class="choice"><input type="radio" name="appearance" value="dark" /><span>غامق</span></label>
+          </div>
+        </section>
+
+        <section class="card">
           <h3 class="card__title">Read images</h3>
           <p class="muted">What happens to the pictures inside a file you upload: a slide that is a photo, a scanned page, a diagram.</p>
           <div class="choices" id="readImagesChoices" role="radiogroup" aria-label="Read images">
@@ -676,6 +726,28 @@
         <section class="card">
           <h3 class="card__title">Account</h3>
           <div class="facts" id="accountFacts"></div>
+          <form class="formgrid" id="emailForm" autocomplete="off">
+            <label class="field"><span dir="rtl">البريد الإلكتروني</span>
+              <input id="emailNew" type="email" required maxlength="254" dir="ltr" autocomplete="email">
+            </label>
+            <label class="field"><span dir="rtl">كلمة المرور</span>
+              <input id="emailPassword" type="password" required maxlength="256" autocomplete="current-password">
+            </label>
+            <button class="btn btn--soft" type="submit" id="emailBtn">حفظ</button>
+          </form>
+          <form class="formgrid" id="passwordForm" autocomplete="off">
+            <label class="field"><span dir="rtl">كلمة المرور الحالية</span>
+              <input id="passwordCurrent" type="password" required maxlength="256" autocomplete="current-password">
+            </label>
+            <label class="field"><span dir="rtl">كلمة المرور الجديدة</span>
+              <input id="passwordNew" type="password" required minlength="8" maxlength="256" autocomplete="new-password">
+            </label>
+            <label class="field"><span dir="rtl">تأكيد كلمة المرور</span>
+              <input id="passwordRepeat" type="password" required minlength="8" maxlength="256" autocomplete="new-password">
+            </label>
+            <button class="btn btn--soft" type="submit" id="passwordBtn">غيّر كلمة المرور</button>
+          </form>
+          <p class="muted" id="accountHint" dir="rtl"></p>
         </section>
 
         <section class="card">
@@ -683,14 +755,32 @@
           <div class="facts" id="serverFacts"></div>
         </section>
 
+        <section class="card">
+          <h3 class="card__title">Your data</h3>
+          <p class="muted">One JSON file with your subjects, files (described, without their contents), quizzes and answers, mastery, plan and history. No password, no key.</p>
+          <div class="formrow">
+            <a class="btn btn--soft" id="exportLink" href="/api/export" download>نزّل بياناتي</a>
+          </div>
+        </section>
+
         <section class="card card--danger">
           <h3 class="card__title">Delete all my data</h3>
           <p class="muted">Removes every subject, file, quiz, plan and question in your history. Your account and your password stay, so you can start again. This cannot be undone.</p>
           <div class="dangerrow">
             <input class="input" id="deleteConfirm" type="text" autocomplete="off" placeholder="Type: احذف بياناتي" />
-            <button class="btn btn--danger" type="button" id="deleteDataBtn" disabled>Delete everything</button>
+            <button class="btn btn--danger" type="button" id="deleteDataBtn" disabled>احذف بياناتي وأكمل بنفس الحساب</button>
           </div>
           <p class="muted" id="deleteHint"></p>
+        </section>
+
+        <section class="card card--danger card--final">
+          <h3 class="card__title">Delete my account</h3>
+          <p class="muted">Removes the account itself and everything in it: subjects, files, quizzes, plan, history and the sign-in. The same email can sign up again afterwards. This cannot be undone.</p>
+          <div class="dangerrow">
+            <input class="input" id="accountDeletePassword" type="password" autocomplete="current-password" placeholder="كلمة المرور" />
+            <input class="input" id="accountDeleteConfirm" type="text" autocomplete="off" placeholder="Type: احذف حسابي" />
+            <button class="btn btn--danger" type="button" id="deleteAccountBtn" disabled>احذف حسابي نهائيًا</button>
+          </div>
         </section>
       </section>
 

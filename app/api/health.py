@@ -24,4 +24,5 @@ def health(context: AppContext = Depends(get_context)) -> HealthResponse:
         llm_model=context.settings.llm_model,
         embedder=context.embedder.name,
         external_search=external_status(context.settings, context.search_provider),
+        max_upload_mb=context.settings.max_upload_mb,
     )

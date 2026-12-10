@@ -42,6 +42,18 @@ _SESSION_COLUMNS = (
     "student_id, id, scope, proposal_id, seq, item_id, title, kind, start, end, "
     "duration_minutes, status, priority, topics, topic"
 )
+#: Proposal fields kept in ``planner_proposals.details``: the remainders too short
+#: to schedule, the time conflicts, and what the student chose to leave out.
+PROPOSAL_DETAIL_KEYS = (
+    "trimmed",
+    "conflicts",
+    "deferred",
+    "deferred_item_ids",
+    # The horizon the proposal was built for, so resolving a conflict rebuilds
+    # the same plan with one item left out, not a different one.
+    "horizon_days",
+    "start_date",
+)
 
 
 class PlannerStore(Protocol):
@@ -114,7 +126,7 @@ class SqlitePlannerStore:
             ).fetchall()
         ]
         proposal = connection.execute(
-            "SELECT id, created_at, feasible, unscheduled FROM planner_proposals "
+            "SELECT id, created_at, feasible, unscheduled, details FROM planner_proposals "
             "WHERE student_id = ?",
             (student_id,),
         ).fetchone()
@@ -134,6 +146,10 @@ class SqlitePlannerStore:
                 "unscheduled": json.loads(proposal["unscheduled"] or "[]"),
                 "feasible": bool(proposal["feasible"]),
             }
+            details = json.loads(proposal["details"] or "{}")
+            for key in PROPOSAL_DETAIL_KEYS:
+                if key in details:
+                    state["pending_proposal"][key] = details[key]
         return state
 
     # --- write ---
@@ -220,14 +236,19 @@ class SqlitePlannerStore:
             )
         if proposal is not None:
             connection.execute(
-                "INSERT INTO planner_proposals (student_id, id, created_at, feasible, unscheduled) "
-                "VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO planner_proposals "
+                "(student_id, id, created_at, feasible, unscheduled, details) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     student_id,
                     proposal["id"],
                     proposal["created_at"],
                     int(bool(proposal.get("feasible", True))),
                     json.dumps(proposal.get("unscheduled") or [], ensure_ascii=False),
+                    json.dumps(
+                        {key: proposal[key] for key in PROPOSAL_DETAIL_KEYS if key in proposal},
+                        ensure_ascii=False,
+                    ),
                 ),
             )
         session_rows = [

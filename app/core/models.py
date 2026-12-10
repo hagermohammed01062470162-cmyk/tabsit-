@@ -46,6 +46,8 @@ class AgentSource:
     score: float = 0.0
     #: ok, repaired or suspect: whether the passage's page reads cleanly.
     text_quality: str = "ok"
+    #: What the material calls ``page``: page, slide, sheet, table or file.
+    page_kind: str = "page"
 
     def as_record(self) -> dict:
         """The shape the model sees: no internal ids beyond the citation handle."""
@@ -84,3 +86,8 @@ class AgentAnswer:
     language: str = "ar"
     tool_calls: list[str] = field(default_factory=list)
     reasks: int = 0
+    #: The parts the topic breaks into, each with the strategy chosen for it:
+    #: {title, one_line, strategy_id, strategy_name, reason}.
+    parts: list[dict] = field(default_factory=list)
+    #: The strategy "explain it another way" would use next.
+    alternative_strategy_id: str | None = None

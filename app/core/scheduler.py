@@ -35,6 +35,12 @@ PLANNER_ZONE_NAME = zones.DEFAULT_ZONE
 DEFAULT_PREFERENCES = {"session_minutes": 60, "break_minutes": 15, "max_daily_minutes": 240}
 #: Shortest study block worth placing. Below this a slot is left empty.
 MIN_SESSION_MINUTES = 15
+#: The order work is placed in: a higher priority is placed first.
+PRIORITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+#: Conflicts reported per proposal; any further ones stay plain unscheduled work.
+MAX_CONFLICTS = 5
+#: Why one item took the time another needed. The screen says it in Arabic.
+CONFLICT_REASONS = ("priority", "deadline", "weak_topic", "exam_fixed")
 
 
 def planner_timezone() -> ZoneInfo:
@@ -365,7 +371,14 @@ class StudyPlanner:
         start_date: str | None = None,
         horizon_days: int = 30,
         weak_topics: list[str] | None = None,
+        defer_item_ids: list[str] | None = None,
     ) -> dict[str, Any]:
+        """Build a proposal from the saved availability and the remaining work.
+
+        ``defer_item_ids`` leaves those tasks or exams out of this proposal only:
+        they are listed under ``deferred`` and the saved task is untouched, so
+        the work comes back in the next proposal built without them.
+        """
         if not data.get("availability"):
             return {
                 "ok": True,
@@ -392,9 +405,16 @@ class StudyPlanner:
         begin = max(self.parse_datetime(start_date), now) if start_date else now
         prefs = dict(DEFAULT_PREFERENCES)
         prefs.update(data.get("preferences", {}))
+        deferring = set(defer_item_ids or [])
+        deferred: list[dict[str, Any]] = []
         work = []
         for task in data["tasks"]:
             remaining = max(0, task["duration_minutes"] - task["completed_minutes"])
+            if remaining and task["status"] != "completed" and task["id"] in deferring:
+                deferred.append(
+                    {"item_id": task["id"], "title": task["title"], "remaining_minutes": remaining}
+                )
+                continue
             if remaining and task["status"] != "completed":
                 work.append(
                     {
@@ -410,6 +430,15 @@ class StudyPlanner:
             exam_remaining = max(
                 0, exam["preparation_minutes"] - exam.get("completed_preparation_minutes", 0)
             )
+            if exam_remaining and exam["id"] in deferring:
+                deferred.append(
+                    {
+                        "item_id": exam["id"],
+                        "title": exam["title"] + " — تحضير للامتحان",
+                        "remaining_minutes": exam_remaining,
+                    }
+                )
+                continue
             if exam_remaining:
                 work.append(
                     {
@@ -435,13 +464,10 @@ class StudyPlanner:
             ranks = [rank for topic, rank in weakness.items() if topic in text]
             return min(ranks) if ranks else len(weakness)
 
-        work.sort(
-            key=lambda item: (
-                {"critical": 0, "high": 1, "medium": 2, "low": 3}[item["priority"]],
-                _weakness_rank(item),
-                item["deadline"],
-            )
-        )
+        def _order(item: dict[str, Any]) -> tuple:
+            return (PRIORITY_RANK[item["priority"]], _weakness_rank(item), item["deadline"])
+
+        work.sort(key=_order)
         # Availability is only a student's free-time window. Fixed exams are
         # occupied calendar events and must be removed from candidate slots.
         exam_blocks = [
@@ -481,6 +507,7 @@ class StudyPlanner:
         sessions, daily_used, daily_last_session_end = [], {}, {}
         for item in work:
             remaining = item["remaining"]
+            placed_any = False
             # Spread one session per day while the days before the deadline can
             # still hold them all, and stack only when they cannot. A term's work
             # then reaches the days near its deadline instead of filling the
@@ -538,6 +565,7 @@ class StudyPlanner:
                         }
                     )
                     item_days.add(day_key)
+                    placed_any = True
                     remaining -= length
                     daily_left -= length
                     used += length
@@ -545,7 +573,20 @@ class StudyPlanner:
                     daily_last_session_end[day_key] = finish
                     cursor = finish + timedelta(minutes=int(prefs["break_minutes"]))
                 slots[slot_index] = (cursor, slot_end)
+            # A remainder shorter than the shortest session can never become a
+            # block of its own, so adding hours would not place it. Once the item
+            # has sessions, that remainder is finished work left over, reported
+            # as trimmed, not work the plan failed to fit. Session lengths are
+            # left exactly as placed: nothing is stretched to absorb it.
+            if placed_any and 0 < remaining < MIN_SESSION_MINUTES:
+                item["trimmed_minutes"] = remaining
+                remaining = 0
             item["unscheduled_minutes"] = remaining
+        trimmed = [
+            {"item_id": item["id"], "title": item["title"], "minutes": item["trimmed_minutes"]}
+            for item in work
+            if item.get("trimmed_minutes")
+        ]
         unscheduled = [
             {
                 "item_id": item["id"],
@@ -558,11 +599,18 @@ class StudyPlanner:
             if item["unscheduled_minutes"]
         ]
         sessions.sort(key=lambda session: session["start"])
+        conflicts = self._conflicts(work, sessions, _order)
         proposal = {
             "id": str(uuid4()),
             "created_at": now.isoformat(),
             "sessions": sessions,
             "unscheduled": unscheduled,
+            "trimmed": trimmed,
+            "conflicts": conflicts,
+            "deferred": deferred,
+            "deferred_item_ids": sorted(deferring),
+            "horizon_days": horizon_days,
+            "start_date": start_date,
             "feasible": not unscheduled,
         }
         data["pending_proposal"] = proposal
@@ -574,6 +622,82 @@ class StudyPlanner:
                 "Present this proposal to the student. It is not the active schedule until approved."
             ),
         }
+
+    def _conflicts(
+        self,
+        work: list[dict[str, Any]],
+        sessions: list[dict[str, Any]],
+        order: Callable[[dict[str, Any]], tuple],
+    ) -> list[dict[str, Any]]:
+        """Name the items that took the time an unscheduled item needed.
+
+        Placement is greedy in priority order, so when two items want the same
+        hours the first one takes them and the second is simply not placed.
+        For each item left with unscheduled minutes, the sessions of *other*
+        items that start before its deadline are the ones that stood in its way;
+        taken earliest first until their minutes would have covered it, they are
+        the conflict. At most :data:`MAX_CONFLICTS` are reported; the rest stay
+        ordinary unscheduled work. The losing item stays in ``unscheduled`` too,
+        so a client that ignores conflicts still sees every minute not placed.
+        """
+        by_id = {item["id"]: item for item in work}
+        placed_before: set[str] = set()
+        conflicts: list[dict[str, Any]] = []
+        for item in work:
+            earlier = set(placed_before)
+            placed_before.add(item["id"])
+            if not item["unscheduled_minutes"] or len(conflicts) >= MAX_CONFLICTS:
+                continue
+            # Only an item placed before this one can have taken its time: work
+            # placed later used hours this item had already been unable to use.
+            standing = [
+                session
+                for session in sessions
+                if session["item_id"] in earlier
+                and self.parse_datetime(session["start"]) < item["deadline"]
+            ]
+            if not standing:
+                continue
+            chosen: list[dict[str, Any]] = []
+            freed = 0
+            for session in standing:
+                chosen.append(session)
+                freed += int(session["duration_minutes"])
+                if freed >= item["unscheduled_minutes"]:
+                    break
+            winners: dict[str, int] = {}
+            for session in chosen:
+                winners[session["item_id"]] = winners.get(session["item_id"], 0) + int(
+                    session["duration_minutes"]
+                )
+            top = by_id[max(winners, key=lambda winner_id: winners[winner_id])]
+            conflicts.append(
+                {
+                    "id": f"c{len(conflicts) + 1}",
+                    "window": {
+                        "start": min(session["start"] for session in chosen),
+                        "end": max(session["end"] for session in chosen),
+                    },
+                    "losing_item": {
+                        "id": item["id"],
+                        "title": item["title"],
+                        "remaining_minutes": item["unscheduled_minutes"],
+                        "deadline": item["deadline"].isoformat(),
+                    },
+                    "winning_items": [
+                        {
+                            "id": winner_id,
+                            "title": by_id[winner_id]["title"],
+                            "minutes": minutes,
+                            "remaining_minutes": by_id[winner_id]["remaining"],
+                            "deadline": by_id[winner_id]["deadline"].isoformat(),
+                        }
+                        for winner_id, minutes in winners.items()
+                    ],
+                    "reason": _conflict_reason(top, item, order),
+                }
+            )
+        return conflicts
 
     def _assign_exam_topics(
         self,
@@ -930,3 +1054,19 @@ class StudyPlanner:
                 task["status"] = "in_progress"
         data["pending_proposal"] = None
         return self._propose_schedule(data, horizon_days=30)
+
+
+def _conflict_reason(
+    winner: Mapping[str, Any],
+    loser: Mapping[str, Any],
+    order: Callable[[Mapping[str, Any]], tuple],
+) -> str:
+    """Why ``winner`` was placed first: the first key of the order that differs."""
+    winner_key, loser_key = order(winner), order(loser)
+    if winner_key[0] != loser_key[0]:
+        return "priority"
+    if winner_key[1] != loser_key[1]:
+        return "weak_topic"
+    if winner.get("kind") == "exam_prep":
+        return "exam_fixed"
+    return "deadline"

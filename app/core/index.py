@@ -31,6 +31,8 @@ class ChunkRecord:
     material_id: str = ""
     #: "ok", "repaired" or "suspect", from the page this chunk came from.
     text_quality: str = "ok"
+    #: What the material calls ``page``: page, slide, sheet, table or file.
+    page_kind: str = "page"
 
 
 @dataclass(frozen=True)

@@ -96,6 +96,10 @@ CREATE TABLE IF NOT EXISTS materials (
     char_count  INTEGER NOT NULL,
     -- 'pdf' or 'image'. An image material is one page of transcription.
     kind        TEXT NOT NULL DEFAULT 'pdf',
+    -- What a citation calls one unit of this file: page (PDF, image), slide
+    -- (pptx), sheet (xlsx), table (csv) or file (md, txt, docx). The last two
+    -- have no numbered unit, so the interface shows the file name alone.
+    page_kind   TEXT NOT NULL DEFAULT 'page',
     -- How many pages the multimodal model transcribed, and how many it failed on.
     vision_pages  INTEGER NOT NULL DEFAULT 0,
     vision_failed INTEGER NOT NULL DEFAULT 0,
@@ -156,6 +160,7 @@ CREATE TABLE IF NOT EXISTS quiz_questions (
     reference     TEXT NOT NULL DEFAULT '',
     language      TEXT NOT NULL DEFAULT 'ar',
     rubric        TEXT NOT NULL DEFAULT '',
+    page_kind     TEXT NOT NULL DEFAULT 'page',
     PRIMARY KEY (quiz_id, id)
 );
 
@@ -177,23 +182,30 @@ CREATE TABLE IF NOT EXISTS activity_events (
     subject_id TEXT REFERENCES subjects (id) ON DELETE CASCADE,
     kind       TEXT NOT NULL,
     text       TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    -- What the line points at: the quiz id for a quiz; empty for a question.
+    ref_id     TEXT,
+    -- What it showed then, as JSON: a question's answer and its quotes.
+    detail     TEXT NOT NULL DEFAULT '{}'
 );
 
 CREATE INDEX IF NOT EXISTS idx_activity_created ON activity_events (student_id, created_at DESC);
+-- History filtered to one kind (questions, quizzes, planner), newest first.
+CREATE INDEX IF NOT EXISTS idx_activity_kind ON activity_events (student_id, kind, created_at DESC);
 
 -- Which teaching strategy was used on which topic, and how the answers that
 -- followed went. The mastery table says what the student knows; this says what
 -- worked when explaining it.
 CREATE TABLE IF NOT EXISTS learning_profiles (
     student_id  TEXT NOT NULL REFERENCES students (id) ON DELETE CASCADE,
+    subject_id  TEXT NOT NULL DEFAULT '',
     topic       TEXT NOT NULL,
     strategy_id TEXT NOT NULL,
     exposures   INTEGER NOT NULL DEFAULT 0,
     attempts    INTEGER NOT NULL DEFAULT 0,
     correct     INTEGER NOT NULL DEFAULT 0,
     updated_at  TEXT NOT NULL,
-    PRIMARY KEY (student_id, topic, strategy_id)
+    PRIMARY KEY (student_id, subject_id, topic, strategy_id)
 );
 
 CREATE TABLE IF NOT EXISTS mastery (
@@ -268,6 +280,9 @@ CREATE TABLE IF NOT EXISTS planner_proposals (
     created_at  TEXT NOT NULL,
     feasible    INTEGER NOT NULL,
     unscheduled TEXT NOT NULL DEFAULT '[]',
+    -- Everything else the proposal says about itself, as one JSON object:
+    -- trimmed remainders, conflicts, and the items the student deferred.
+    details     TEXT NOT NULL DEFAULT '{}',
     PRIMARY KEY (student_id, id)
 );
 
@@ -380,6 +395,13 @@ _ADDED_COLUMNS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("vision_failed", "INTEGER NOT NULL DEFAULT 0"),
         ),
     ),
+    ("materials", (("page_kind", "TEXT NOT NULL DEFAULT 'page'"),)),
+    ("quiz_questions", (("page_kind", "TEXT NOT NULL DEFAULT 'page'"),)),
+    ("planner_proposals", (("details", "TEXT NOT NULL DEFAULT '{}'"),)),
+    (
+        "activity_events",
+        (("ref_id", "TEXT"), ("detail", "TEXT NOT NULL DEFAULT '{}'")),
+    ),
     # Accounts arrived after the first release. The column is added nullable
     # because SQLite can only add a foreign key this way; rows written before
     # accounts existed keep a NULL owner and belong to nobody.
@@ -433,6 +455,49 @@ def _migrate(connection: sqlite3.Connection) -> None:
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_subjects_student_name "
             "ON subjects (student_id, name COLLATE NOCASE)"
         )
+    # learning_profiles became per subject: a strategy that worked in one
+    # subject is not evidence for another. An older table is rebuilt in place,
+    # and its rows keep an empty subject, which reads as the student-wide
+    # fallback the selector already falls back to when a subject has no data.
+    profile_columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(learning_profiles)").fetchall()
+    }
+    if profile_columns and "subject_id" not in profile_columns:
+        connection.execute("ALTER TABLE learning_profiles RENAME TO learning_profiles_v2")
+        connection.execute(
+            """
+            CREATE TABLE learning_profiles (
+                student_id  TEXT NOT NULL REFERENCES students (id) ON DELETE CASCADE,
+                subject_id  TEXT NOT NULL DEFAULT '',
+                topic       TEXT NOT NULL,
+                strategy_id TEXT NOT NULL,
+                exposures   INTEGER NOT NULL DEFAULT 0,
+                attempts    INTEGER NOT NULL DEFAULT 0,
+                correct     INTEGER NOT NULL DEFAULT 0,
+                updated_at  TEXT NOT NULL,
+                PRIMARY KEY (student_id, subject_id, topic, strategy_id)
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO learning_profiles "
+            "(student_id, subject_id, topic, strategy_id, exposures, attempts, correct, updated_at) "
+            "SELECT student_id, '', topic, strategy_id, exposures, attempts, correct, updated_at "
+            "FROM learning_profiles_v2"
+        )
+        connection.execute("DROP TABLE learning_profiles_v2")
+        # A student with exactly one subject wrote every one of those rows under
+        # that subject, so they are attributed to it instead of staying in the
+        # student-wide tier. With several subjects there is nothing to guess from.
+        connection.execute(
+            "UPDATE learning_profiles SET subject_id = ("
+            "  SELECT s.id FROM subjects s WHERE s.student_id = learning_profiles.student_id"
+            ") WHERE subject_id = '' AND ("
+            "  SELECT COUNT(*) FROM subjects s2 WHERE s2.student_id = learning_profiles.student_id"
+            ") = 1"
+        )
+
     for table in _OWNED_TABLES:
         columns = {
             row["name"] for row in connection.execute(f"PRAGMA table_info({table})").fetchall()

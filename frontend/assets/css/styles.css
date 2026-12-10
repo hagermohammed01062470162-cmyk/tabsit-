@@ -1403,6 +1403,8 @@ textarea { resize: vertical; min-height: 92px; line-height: 1.6; }
   color: rgba(38, 37, 29, 0.82);
 }
 .plan li { margin-bottom: 4px; }
+/* The parts a tutor answer breaks its topic into. */
+.parts { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .plan__name { font-weight: 600; }
 .plan__why { display: block; font-size: 12.5px; color: rgba(38, 37, 29, 0.6); }
 .plan__now {
@@ -1532,6 +1534,18 @@ textarea { resize: vertical; min-height: 92px; line-height: 1.6; }
   transition: transform var(--dur-3) var(--ease);
 }
 .mrow__val { font-size: 13.5px; color: var(--g800); font-variant-numeric: tabular-nums; }
+.mrow--reset { grid-template-columns: minmax(120px, 1fr) minmax(90px, 1.4fr) auto auto; }
+/* The progress chart: the SVG scales with its card; the legend sits under it. */
+.chart { margin: 12px 0 0; color: var(--ink-2); }
+.chart svg { display: block; width: 100%; height: auto; }
+.chart__legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 8px; font-size: 12.5px; color: var(--ink-2); }
+.chart__key { display: inline-flex; align-items: center; gap: 6px; }
+/* The link importer: the address takes the room, the button keeps its own width. */
+#urlForm { grid-template-columns: minmax(0, 1fr) auto; }
+.card__head select { width: auto; max-width: 220px; padding: 8px 10px; font-size: 13.5px; }
+/* An opened history line, and the line's own delete control. */
+.act[data-open] { cursor: pointer; }
+.act__detail { margin: 4px 0 10px 46px; display: grid; gap: 10px; }
 
 @media (prefers-reduced-motion: reduce) {
   .opt, .subj[data-open], .mfill, .filebtn { transition: none; }
@@ -1661,6 +1675,11 @@ textarea { resize: vertical; min-height: 92px; line-height: 1.6; }
   margin-top: 8px;
 }
 .btn--small { padding: 6px 12px; font-size: 12.5px; }
+/* A time conflict in a proposal, and the work left out of it by choice. */
+.conflict { display: grid; gap: 10px; padding: 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--sage-50); }
+.conflict__title { font-size: 15px; color: var(--ink); }
+.conflict__item { display: grid; gap: 6px; }
+.conflict__item + .conflict__item { border-top: 1px solid var(--line); padding-top: 10px; }
 
 /* ------------------------------------------------------------------ tutor */
 .tutor__turn { display: grid; gap: 10px; margin-top: 18px; }
@@ -1712,6 +1731,8 @@ textarea { resize: vertical; min-height: 92px; line-height: 1.6; }
 .dangerrow .input { flex: 1 1 240px; }
 
 .card--danger { border-color: rgba(180, 129, 63, .35); }
+/* Deleting the account is the one step past deleting the data: a heavier edge. */
+.card--final { border-width: 2px; border-color: var(--clay); }
 .btn--danger { background: var(--clay); border-color: var(--clay); color: #FBF4E9; }
 .btn--danger:disabled { opacity: .45; cursor: not-allowed; }
 
@@ -1732,7 +1753,7 @@ html[data-theme="dark"] {
   --ink: #EFEBDD;
   --ink-2: #CFCBBC;
   --ink-3: #A6A392;
-  --ink-4: #84826E;
+  --ink-4: #9A9784;
 
   --g900: #DCE7D6;
   --g800: #C6D6BF;
@@ -1757,6 +1778,142 @@ html[data-theme="dark"] {
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .30), 0 8px 24px -12px rgba(0, 0, 0, .45);
   --shadow-lift: 0 2px 4px rgba(0, 0, 0, .34), 0 18px 34px -18px rgba(0, 0, 0, .55);
 }
+
+/* The back link has no background of its own, so the browser's button face shows
+   through; in dark that face is a mid grey, so it gets the theme's own surface. */
+html[data-theme="dark"] .link.back { background: var(--sage-200); }
+
+/* Dark theme: components that name a colour instead of a token.
+   Each rule maps a literal from the light theme onto the dark palette above,
+   so the components themselves stay as they are. */
+html[data-theme="dark"] .page-art__arc--tr1 { background: var(--peach); }
+html[data-theme="dark"] .page-art__arc--tr2 { background: var(--peach); }
+html[data-theme="dark"] .page-art__arc--bl1 { background: var(--sage-200); }
+html[data-theme="dark"] .page-art__arc--bl2 { background: var(--peach); }
+html[data-theme="dark"] .brand__word { color: var(--ink); }
+html[data-theme="dark"] .sidebar__arc--1 { background: var(--peach); }
+html[data-theme="dark"] .sidebar__arc--2 { background: var(--sage-200); }
+html[data-theme="dark"] .sidebar__arc--3 { background: var(--peach); }
+html[data-theme="dark"] .nav__item { color: var(--ink); }
+html[data-theme="dark"] .nav__item .ic { color: var(--ink); }
+html[data-theme="dark"] .nav__item.is-active { color: var(--cream); }
+html[data-theme="dark"] .nav__item.is-active .ic { color: var(--cream); }
+html[data-theme="dark"] .help { color: var(--ink); }
+html[data-theme="dark"] .userchip__btn:hover { background: rgba(236, 231, 213, 0.07); }
+html[data-theme="dark"] .userchip__name { color: var(--ink); }
+html[data-theme="dark"] .userchip__chev { color: var(--ink-3); }
+html[data-theme="dark"] .menu { background: var(--card); }
+html[data-theme="dark"] .greeting { color: var(--ink); }
+html[data-theme="dark"] .greeting__sub { color: var(--ink-3); }
+html[data-theme="dark"] .iconbtn { color: var(--ink); }
+html[data-theme="dark"] .iconbtn:hover { background: rgba(236, 231, 213, 0.07); }
+html[data-theme="dark"] .iconbtn--sun { background: var(--card); border: 1px solid rgba(236, 231, 213, 0.11); }
+html[data-theme="dark"] .iconbtn--sun:hover { background: var(--card); }
+html[data-theme="dark"] .datechip { border: 1px solid rgba(236, 231, 213, 0.12); background: var(--card); color: var(--ink); }
+html[data-theme="dark"] .datechip:hover { background: var(--card); }
+html[data-theme="dark"] .datechip__chev { color: var(--ink-3); }
+html[data-theme="dark"] .popover { background: var(--card); }
+html[data-theme="dark"] .cal__day.is-muted { color: var(--ink-4); }
+html[data-theme="dark"] .cal__day.is-selected { color: var(--cream); }
+html[data-theme="dark"] .btn--cream { background: var(--card); color: var(--ink); }
+html[data-theme="dark"] .btn--cream:hover { background: var(--card); }
+html[data-theme="dark"] .btn--dark { color: var(--cream); }
+html[data-theme="dark"] .btn--soft { background: var(--peach); color: var(--ink); }
+html[data-theme="dark"] .btn--soft:hover { background: var(--peach); }
+html[data-theme="dark"] .btn--primary { color: var(--cream); }
+html[data-theme="dark"] .btn--start { color: var(--cream); }
+html[data-theme="dark"] .card--plan::after { background: var(--sage-200); }
+html[data-theme="dark"] .card--plan::before { background: var(--sage-200); }
+html[data-theme="dark"] .card__title { color: var(--ink); }
+html[data-theme="dark"] .card__title .ic { color: var(--ink); }
+html[data-theme="dark"] .link { color: var(--ink); }
+html[data-theme="dark"] .pillbtn { color: var(--ink); }
+html[data-theme="dark"] .tl__rail::before { background: var(--peach); }
+html[data-theme="dark"] .tl[data-status="break"] .tl__node { background: var(--card); }
+html[data-theme="dark"] .tl[data-status="next"] .tl__node,
+html[data-theme="dark"] .tl[data-status="upcoming"] .tl__node { border: 1.5px solid rgba(236, 231, 213, .16); background: var(--card); }
+html[data-theme="dark"] .tl[data-status="overdue"] .tl__node { background: var(--card); }
+html[data-theme="dark"] .tl__time { color: var(--ink-3); }
+html[data-theme="dark"] .tl__card { background: var(--card); }
+html[data-theme="dark"] .tl[data-status="overdue"] .tl__card { background: var(--peach); }
+html[data-theme="dark"] .tl[data-status="break"] .tl__icon { color: var(--clay); }
+html[data-theme="dark"] .tl[data-status="completed"] .tl__icon { background: var(--sage-200); }
+html[data-theme="dark"] .tl__text h3 { color: var(--ink); }
+html[data-theme="dark"] .tl__text p { color: var(--ink-3); }
+html[data-theme="dark"] .tl__end { color: var(--ink-2); }
+html[data-theme="dark"] .tl__end .is-overdue { color: var(--clay); }
+html[data-theme="dark"] .tl__end > .ic { color: var(--clay); }
+html[data-theme="dark"] .tl__chev { color: var(--ink-3); }
+html[data-theme="dark"] .donut__track { stroke: var(--line); }
+html[data-theme="dark"] .donut__num { color: var(--ink); }
+html[data-theme="dark"] .donut__label { color: var(--ink-3); }
+html[data-theme="dark"] .donut__delta { color: var(--ink-3); }
+html[data-theme="dark"] .donut__delta .ic { color: var(--g800); }
+html[data-theme="dark"] .donut__delta b { color: var(--g800); }
+html[data-theme="dark"] .donut__delta span { color: var(--ink-3); }
+html[data-theme="dark"] .review__title { color: var(--ink); }
+html[data-theme="dark"] .review__item { color: var(--ink-2); }
+html[data-theme="dark"] .review__item .dot { background: var(--peach); }
+html[data-theme="dark"] .smart { background: var(--sage-200); }
+html[data-theme="dark"] .smart__kicker { color: var(--ink); }
+html[data-theme="dark"] .smart__body { color: var(--ink-2); }
+html[data-theme="dark"] .smart__card { background: var(--card); }
+html[data-theme="dark"] .smart__card--back { background: var(--peach); }
+html[data-theme="dark"] .subj__icon { background: var(--card); color: var(--g800); }
+html[data-theme="dark"] .subj__name { color: var(--ink); }
+html[data-theme="dark"] .subj__status { color: var(--ink-3); }
+html[data-theme="dark"] .subj__bar { background: var(--peach); }
+html[data-theme="dark"] .subj__pct { color: var(--ink); }
+html[data-theme="dark"] .act--ask .act__icon { background: var(--peach); color: var(--clay); }
+html[data-theme="dark"] .act__text { color: var(--ink); }
+html[data-theme="dark"] .act__time { color: var(--ink-3); }
+html[data-theme="dark"] .authform__sub { color: var(--ink-3); }
+html[data-theme="dark"] .field label { color: var(--ink); }
+html[data-theme="dark"] .field input { border: 1px solid rgba(236, 231, 213, 0.18); background: var(--card); }
+html[data-theme="dark"] .field input::placeholder { color: var(--ink-4); }
+html[data-theme="dark"] .field__err { color: var(--clay); }
+html[data-theme="dark"] .authform__fine { color: var(--ink-3); }
+html[data-theme="dark"] .viewhead p { color: var(--ink-3); }
+html[data-theme="dark"] .tagline { color: var(--ink-3); }
+html[data-theme="dark"] .hint { color: var(--ink-3); }
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] .newsubject input { border: 1px solid rgba(236, 231, 213, 0.18); }
+html[data-theme="dark"] .subj__del { color: var(--ink-3); }
+html[data-theme="dark"] .subj__del:hover { color: #E58D82; }
+html[data-theme="dark"] .filebtn:hover { background: var(--card); }
+html[data-theme="dark"] .upload__name { color: var(--ink-3); }
+html[data-theme="dark"] .upload__vision { color: var(--ink-3); }
+html[data-theme="dark"] .mat { border: 1px solid rgba(236, 231, 213, 0.12); }
+html[data-theme="dark"] .mat__meta { color: var(--ink-3); }
+html[data-theme="dark"] .mat__del { color: var(--ink-3); }
+html[data-theme="dark"] .mat__del:hover { color: #E58D82; }
+html[data-theme="dark"] .mats__empty { color: var(--ink-3); }
+html[data-theme="dark"] .cite__text { color: var(--ink); }
+html[data-theme="dark"] .cite__src { color: var(--ink-3); }
+html[data-theme="dark"] .plan { color: var(--ink-2); }
+html[data-theme="dark"] .plan__why { color: var(--ink-3); }
+html[data-theme="dark"] .plan__now { color: var(--clay); }
+html[data-theme="dark"] .mini-table th,
+html[data-theme="dark"] .mini-table td { border: 1px solid rgba(236, 231, 213, 0.18); }
+html[data-theme="dark"] .mini-table th { background: rgba(236, 231, 213, 0.05); }
+html[data-theme="dark"] .cite__note { color: var(--clay); }
+html[data-theme="dark"] .cite__note--soft { color: var(--ink-3); background: rgba(236, 231, 213, 0.05); }
+html[data-theme="dark"] .notfound { border: 1px dashed rgba(236, 231, 213, 0.24); }
+html[data-theme="dark"] .notfound p { color: var(--ink-3); }
+html[data-theme="dark"] .outside--blocked { border-color: rgba(236, 231, 213, 0.2); }
+html[data-theme="dark"] .muted { color: var(--ink-3); }
+html[data-theme="dark"] .opt { border: 1px solid rgba(236, 231, 213, 0.14); }
+html[data-theme="dark"] .feedback__head.is-bad { color: #E58D82; }
+html[data-theme="dark"] .feedback__text { color: var(--ink-2); }
+html[data-theme="dark"] .scorecard__eyebrow { color: var(--ink-3); }
+html[data-theme="dark"] .mbar { background: rgba(236, 231, 213, 0.1); }
+html[data-theme="dark"] .view .field > span { color: var(--ink-3); }
+html[data-theme="dark"] .answerform input[type="text"] { border: 1px solid rgba(236, 231, 213, 0.18); }
+html[data-theme="dark"] .feedback__expected { color: var(--ink-2); }
+html[data-theme="dark"] .feedback__expected span { color: var(--ink-3); }
+html[data-theme="dark"] .stat { background: var(--card); }
+
 
 /* ==========================================================================
    Motion — one curve, short durations, and only transform and opacity move.

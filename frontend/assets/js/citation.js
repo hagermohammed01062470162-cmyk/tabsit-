@@ -19,3 +19,17 @@ export function qualityNote(quality) {
   }
   return "";
 }
+
+/**
+ * The badge that says where in the file a quote is, or "" when the file has no
+ * numbered unit. A PDF or an image has pages, a pptx has slides, an xlsx has
+ * sheets; a csv, an md, a txt or a docx has none, so the file name alone is
+ * shown instead of a page number the student could not find.
+ */
+const UNIT_LABEL = { page: "صفحة", slide: "شريحة", sheet: "ورقة" };
+
+export function pageBadge(kind, page) {
+  const label = UNIT_LABEL[kind || "page"];
+  if (!label) return "";
+  return `<span class="pagebadge">${label} ${Number(page)}</span>`;
+}

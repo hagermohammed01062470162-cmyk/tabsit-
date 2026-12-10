@@ -13,8 +13,10 @@ import json
 import logging
 import math
 import random
+import re
 import time
 from typing import Any, Protocol, Sequence
+from urllib.parse import urlparse
 
 import httpx
 
@@ -65,6 +67,67 @@ def _rate_limited_message(seconds: float | None) -> str:
         return "خدمة الإجابة مشغولة الآن: تم تجاوز حد الطلبات. أعد المحاولة بعد قليل."
     wait = max(1, math.ceil(seconds))
     return f"خدمة الإجابة مشغولة الآن: تم تجاوز حد الطلبات. أعد المحاولة بعد {wait} ثانية."
+
+
+#: How much of the provider's own explanation is kept in an error message.
+_PROVIDER_DETAIL_LIMIT = 300
+
+#: A Groq key as it is written; scrubbed from any provider text before it is shown.
+_KEY_PATTERN = re.compile(r"gsk_[A-Za-z0-9]{8,}")
+
+
+def _provider_label(base_url: str) -> str:
+    """The name to put in front of the provider's own words: Groq, or its host."""
+    host = urlparse((base_url or "").strip()).hostname or ""
+    if not host or "groq" in host:
+        return "Groq"
+    return host
+
+
+def _provider_detail(response: httpx.Response, secret: str) -> str:
+    """The provider's own reason for refusing, in one line, or ``""``.
+
+    The body is already in memory, so reading it costs no extra call. A JSON
+    error keeps its ``code`` and ``message``; any other body is reduced to its
+    text. The configured key, and anything shaped like a key, is replaced with
+    ``***`` before the text is cut, so a truncation can never leave half a key.
+    """
+    try:
+        raw = response.text or ""
+    except Exception:  # an undecodable body has nothing a person can read
+        return ""
+    code = ""
+    message = ""
+    try:
+        body = json.loads(raw)
+    except ValueError:
+        body = None
+    if isinstance(body, dict):
+        error = body.get("error")
+        if isinstance(error, dict):
+            code = str(error.get("code") or error.get("type") or "").strip()
+            message = str(error.get("message") or "").strip()
+        elif isinstance(error, str):
+            message = error.strip()
+        elif isinstance(body.get("message"), str):
+            message = body["message"].strip()
+    elif body is None:
+        message = re.sub(r"<[^>]+>", " ", raw)
+    detail = " — ".join(part for part in (code, message) if part)
+    detail = " ".join(detail.split())
+    if secret:
+        detail = detail.replace(secret, "***")
+    detail = _KEY_PATTERN.sub("***", detail)
+    if len(detail) > _PROVIDER_DETAIL_LIMIT:
+        detail = detail[: _PROVIDER_DETAIL_LIMIT - 1].rstrip() + "…"
+    return detail
+
+
+def _with_detail(message: str, label: str, detail: str) -> str:
+    """The Arabic sentence first, then the provider's words on a second line."""
+    if not detail:
+        return message
+    return f"{message}\n({label}: {detail})"
 
 
 class LLMClient(Protocol):
@@ -325,6 +388,8 @@ class GroqClient:
         rate_limited = False
         wait_seconds: float | None = None
         transport_failed = False
+        label = _provider_label(settings.llm_base_url)
+        detail = ""
 
         for attempt in range(attempts):
             try:
@@ -340,27 +405,48 @@ class GroqClient:
                 self._sleep(attempt)
                 continue
 
+            if response.status_code >= 400:
+                detail = _provider_detail(response, settings.groq_api_key)
+                logger.warning(
+                    "%s returned %s for model %s (attempt %s/%s): %s",
+                    label,
+                    response.status_code,
+                    settings.llm_model,
+                    attempt + 1,
+                    attempts,
+                    detail or "no reason given",
+                )
+
             if response.status_code in _RETRYABLE_STATUS:
                 rate_limited = response.status_code == 429
                 if rate_limited:
                     wait_seconds = _retry_after_seconds(response.headers.get("retry-after"))
-                logger.warning(
-                    "Groq returned %s (attempt %s/%s)", response.status_code, attempt + 1, attempts
-                )
                 self._sleep(attempt, response.headers.get("retry-after"))
                 continue
 
             if response.status_code in (401, 403):
                 raise LLMNotConfiguredError(
-                    "مفتاح Groq مرفوض. تأكد أن GROQ_API_KEY صحيح وأن الحساب مفعّل."
+                    _with_detail(
+                        "مفتاح Groq مرفوض. تأكد أن GROQ_API_KEY صحيح وأن الحساب مفعّل.",
+                        label,
+                        detail,
+                    )
                 )
             if response.status_code == 404:
                 raise LLMUpstreamError(
-                    "النموذج المطلوب غير متاح على Groq الآن. راجع قيمة TABSIT_LLM_MODEL في .env."
+                    _with_detail(
+                        "النموذج المطلوب غير متاح على Groq الآن. راجع قيمة TABSIT_LLM_MODEL في .env.",
+                        label,
+                        detail,
+                    )
                 )
             if response.status_code >= 400:
                 raise LLMUpstreamError(
-                    "رفض Groq الطلب. جرّب مرة أخرى، وإن تكرر الخطأ راجع إعدادات النموذج."
+                    _with_detail(
+                        "رفض Groq الطلب. جرّب مرة أخرى، وإن تكرر الخطأ راجع إعدادات النموذج.",
+                        label,
+                        detail,
+                    )
                 )
             try:
                 return response.json()
@@ -368,12 +454,14 @@ class GroqClient:
                 raise LLMUpstreamError("وصل رد غير مفهوم من خدمة الإجابة.") from exc
 
         if rate_limited:
-            raise LLMRateLimitedError(_rate_limited_message(wait_seconds))
+            raise LLMRateLimitedError(
+                _with_detail(_rate_limited_message(wait_seconds), label, detail)
+            )
         if transport_failed:
             raise LLMUpstreamError(
                 "انتهت مهلة الاتصال بخدمة الإجابة. تحقق من الإنترنت ثم جرّب مرة أخرى."
             )
-        raise LLMUpstreamError()
+        raise LLMUpstreamError(_with_detail(LLMUpstreamError.default_message, label, detail))
 
     def _sleep(self, attempt: int, retry_after: str | None = None) -> None:
         settings = self._settings

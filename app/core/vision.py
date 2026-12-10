@@ -26,6 +26,20 @@ from dataclasses import dataclass
 
 from PIL import Image
 
+# HEIC/HEIF is what an iPhone camera writes. Pillow reads it only through the
+# pillow-heif plugin, registered once here. A build without the plugin keeps
+# refusing HEIC with the readable message, instead of failing to decode it.
+try:
+    import pillow_heif
+
+    pillow_heif.register_heif_opener()
+    HEIF_AVAILABLE = True
+except ImportError:  # pragma: no cover - depends on the installation
+    HEIF_AVAILABLE = False
+
+#: The ISO brands that make a file an image ``sniff_image_mime`` reports as HEIC.
+_HEIC_IMAGE_BRANDS = (b"heic", b"heix", b"mif1")
+
 #: Allowed values of ``TABSIT_VISION_MODE`` and of the per-upload override.
 VISION_MODES = ("off", "auto", "always")
 
@@ -49,8 +63,9 @@ IMAGE_SUFFIXES = {
     ".webp": "image/webp",
 }
 
-#: iPhone photos arrive as HEIC. Pillow cannot decode it without a plugin, so it
-#: is rejected with a readable message instead of failing somewhere deep.
+#: iPhone photos arrive as HEIC. Pillow decodes it only through pillow-heif;
+#: without the plugin, or when the photo will not open, it is rejected with a
+#: readable message instead of failing somewhere deep.
 _HEIC_BRANDS = (
     b"heic",
     b"heix",
@@ -94,7 +109,20 @@ def sniff_image_mime(content: bytes) -> str | None:
         return "image/jpeg"
     if len(content) > 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
         return "image/webp"
+    if HEIF_AVAILABLE and len(content) >= 12 and content[4:8] == b"ftyp":
+        if content[8:12] in _HEIC_IMAGE_BRANDS:
+            return "image/heic"
     return None
+
+
+def opens_as_image(content: bytes) -> bool:
+    """True when Pillow (and its plugins) can open the bytes as an image."""
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.size  # noqa: B018 - reading the header is the check
+        return True
+    except Exception:  # Pillow raises a wide range of types here
+        return False
 
 
 def page_image_ratio(pixel_area: int, page_width_pt: float, page_height_pt: float) -> float:
@@ -117,13 +145,29 @@ def needs_vision(
     mode: str,
     min_chars: int,
     min_image_ratio: float,
+    line_count: int = 0,
+    short_line_share: float = 0.0,
+    min_label_lines: int = 0,
+    min_label_share: float = 1.0,
 ) -> bool:
-    """Decide whether one page should be transcribed by the multimodal model."""
+    """Decide whether one page should be transcribed by the multimodal model.
+
+    Two rules qualify a page. The raster rule: thin text and a picture covering
+    the page (a scan, a photographed slide). The label rule: at least
+    ``min_label_lines`` non-empty lines, of which at least ``min_label_share``
+    are short, which is what a diagram drawn as vector paths leaves in the text
+    layer. The label rule is off unless both thresholds are given.
+    """
     if mode == "off":
         return False
+    labels = (
+        min_label_lines > 0
+        and line_count >= min_label_lines
+        and short_line_share >= min_label_share
+    )
     if mode == "always":
-        return image_ratio > 0.0
-    return text_chars < min_chars and image_ratio >= min_image_ratio
+        return image_ratio > 0.0 or labels
+    return (text_chars < min_chars and image_ratio >= min_image_ratio) or labels
 
 
 #: What the transcription prompt writes where it cannot read a word. A page that

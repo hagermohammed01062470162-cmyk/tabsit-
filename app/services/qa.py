@@ -42,6 +42,8 @@ class Citation:
     score: float
     #: What extraction made of the page this quote came from.
     text_quality: str = "ok"
+    #: page, slide, sheet, table or file: how the interface names ``page``.
+    page_kind: str = "page"
 
 
 #: The code a client can branch on: the answer is served, but a number in it
@@ -84,20 +86,32 @@ class QAService:
         self._repository = repository
 
     def ask(
-        self, *, student_id: str, subject_id: str, question: str, top_k: int | None = None
+        self,
+        *,
+        student_id: str,
+        subject_id: str,
+        question: str,
+        top_k: int | None = None,
+        record_activity: bool = True,
     ) -> Answer:
-        """Answer ``question`` from one subject the student owns."""
+        """Answer ``question`` from one subject the student owns.
+
+        ``record_activity`` is off only when the caller records the question
+        itself: one question searched across every subject is one history line,
+        not one per subject.
+        """
         started = time.perf_counter()
+        record = record_activity
         if self._repository.get_subject(student_id, subject_id) is None:
             raise SubjectNotFoundError()
 
         index = self._index_for(student_id, subject_id)
         if index is None:
-            return self._record(self._refuse(started), student_id, subject_id, question)
+            return self._record(self._refuse(started), student_id, subject_id, question, record)
 
         retrieval: RetrievalResult = self._retriever.retrieve(index, question, top_k)
         if retrieval.is_empty or retrieval.best_score < self._settings.relevance_threshold:
-            return self._record(self._refuse(started), student_id, subject_id, question)
+            return self._record(self._refuse(started), student_id, subject_id, question, record)
 
         payload = self._llm.answer(
             system_prompt=SYSTEM_PROMPT,
@@ -119,6 +133,7 @@ class QAService:
                 student_id,
                 subject_id,
                 question,
+                record,
             )
 
         answer_text, citations, unsourced = self._verified(
@@ -141,6 +156,7 @@ class QAService:
             student_id,
             subject_id,
             question,
+            record,
         )
 
     def _verified(
@@ -189,11 +205,27 @@ class QAService:
             return retry_text, retry_citations, ()
         return answer, citations, tuple(invented)
 
-    def _record(self, answer: Answer, student_id: str, subject_id: str, question: str) -> Answer:
-        """Add the question to the student's activity feed, then return the answer."""
-        self._repository.record_activity(
-            student_id, subject_id=subject_id, kind="ask", text=question
-        )
+    def _record(
+        self,
+        answer: Answer,
+        student_id: str,
+        subject_id: str,
+        question: str,
+        record: bool = True,
+    ) -> Answer:
+        """Add the question to the student's activity feed, then return the answer.
+
+        The line keeps the answer and its quotes exactly as they were shown, so
+        opening it in History shows what the student read then.
+        """
+        if record:
+            self._repository.record_activity(
+                student_id,
+                subject_id=subject_id,
+                kind="ask",
+                text=question,
+                detail=answer_detail(answer),
+            )
         return answer
 
     def _refuse(self, started: float) -> Answer:
@@ -205,6 +237,23 @@ class QAService:
             llm_called=False,
             model=None,
         )
+
+
+def answer_detail(answer: Answer) -> dict[str, Any]:
+    """What History keeps of one answer: the text, whether it was found, the quotes."""
+    return {
+        "answer": answer.answer,
+        "found": answer.found,
+        "citations": [
+            {
+                "material": citation.material,
+                "page": citation.page,
+                "quote": citation.quote,
+                "page_kind": citation.page_kind,
+            }
+            for citation in answer.citations
+        ],
+    }
 
 
 def _validate_citations(
@@ -253,6 +302,7 @@ def _validate_citations(
                 quote=quote,
                 score=round(passage.score, 4),
                 text_quality=passage.text_quality,
+                page_kind=passage.page_kind,
             )
         )
     return tuple(verified)

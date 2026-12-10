@@ -12,12 +12,17 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from app.api.deps import current_student, get_context
 from app.api.schemas import (
     UNAUTHORIZED_RESPONSE,
+    AccountDeleteRequest,
+    EmailChangeRequest,
     ErrorResponse,
+    PasswordChangeRequest,
     SessionView,
     SignInRequest,
     SignUpRequest,
 )
 from app.context import AppContext
+from app.core.errors import InvalidRequestError
+from app.services.ingest import remove_files
 from app.settings import Settings
 from app.storage.students import Student
 
@@ -112,14 +117,93 @@ def sign_out(
 ) -> Response:
     """Revoke this session in the database and clear the cookie."""
     context.auth.sign_out(request.cookies.get(context.settings.session_cookie_name))
+    return _ended(context.settings)
+
+
+def _ended(settings: Settings) -> Response:
+    """A 204 that clears the session cookie."""
+    response = Response(status_code=status.HTTP_204_NO_CONTENT)
     response.delete_cookie(
-        key=context.settings.session_cookie_name,
+        key=settings.session_cookie_name,
         path="/",
         httponly=True,
         samesite="lax",
-        secure=context.settings.session_cookie_secure,
+        secure=settings.session_cookie_secure,
+    )
+    return response
+
+
+#: What the student types before the account is deleted. Different words from
+#: «احذف بياناتي», which keeps the account, so the two cannot be confused.
+ACCOUNT_DELETE_CONFIRMATION = "احذف حسابي"
+
+
+@router.post(
+    "/password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="غيّر كلمة المرور",
+    responses=ERROR_RESPONSES,
+)
+def change_password(
+    payload: PasswordChangeRequest,
+    request: Request,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> Response:
+    """Replace the password and sign every other device out; this one stays in.
+
+    A wrong current password is the same 401, with the same sentence, as a
+    failed sign-in.
+    """
+    context.auth.change_password(
+        student,
+        current=payload.current_password,
+        new=payload.new_password,
+        keep_token=request.cookies.get(context.settings.session_cookie_name),
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/email",
+    response_model=SessionView,
+    summary="غيّر البريد الإلكتروني",
+    responses=ERROR_RESPONSES,
+)
+def change_email(
+    payload: EmailChangeRequest,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> SessionView:
+    """Move the account to another address. It needs the password, because the
+    address is the account key; an address already in use is a 409."""
+    return _view(context.auth.change_email(student, password=payload.password, email=payload.email))
+
+
+@router.delete(
+    "/account",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="احذف الحساب نهائيًا",
+    responses=ERROR_RESPONSES,
+)
+def delete_account(
+    payload: AccountDeleteRequest,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> Response:
+    """Delete the account and everything it owns, after the password and the
+    typed phrase. The stored files go too, and the cookie is cleared."""
+    if payload.confirm.strip() != ACCOUNT_DELETE_CONFIRMATION:
+        raise InvalidRequestError(
+            f"اكتب «{ACCOUNT_DELETE_CONFIRMATION}» في خانة التأكيد قبل الحذف، حرفيًا."
+        )
+    stored = context.repository.stored_paths(student.id)
+    subjects = [subject.id for subject in context.repository.list_subjects(student.id)]
+    context.auth.delete_account(student, password=payload.password)
+    remove_files(context.data_dir, stored)
+    for subject_id in subjects:
+        context.invalidate(subject_id)
+    return _ended(context.settings)
 
 
 @router.get(

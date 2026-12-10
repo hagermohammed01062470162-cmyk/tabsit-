@@ -9,6 +9,7 @@
 
 import { skeletonCard } from "../motion.js";
 import api from "../api.js";
+import { pageBadge } from "../citation.js";
 import { esc } from "../datetime.js";
 
 const $ = (id) => document.getElementById(id);
@@ -21,6 +22,9 @@ let quiz = null;
 let index = 0;
 let results = [];
 let subjectId = null;
+// One part of a topic, set when the tutor opens a quiz on it; every question is
+// about that part. Cleared the next time the quiz screen is opened plainly.
+let focus = null;
 
 export function initQuiz(context) {
   if (wired) return;
@@ -54,7 +58,7 @@ async function startQuiz() {
   button.disabled = true;
   button.textContent = "Writing questions from your pages…";
   try {
-    quiz = await api.createQuiz(id);
+    quiz = await api.createQuiz(id, undefined, focus);
     if (!quiz.questions || !quiz.questions.length) throw new Error("The quiz came back empty.");
     index = 0;
     results = [];
@@ -118,7 +122,7 @@ function renderQuestion() {
 
   $("quizBody").innerHTML = `
     <div class="qmeta">
-      <span class="pagebadge">صفحة ${question.page}</span>
+      ${pageBadge(question.page_kind, question.page)}
       <bdi class="cite__src">${esc(question.topic)}</bdi>
       <span class="tagline">${TYPE_LABEL[question.type] || question.type}</span>
     </div>
@@ -200,7 +204,7 @@ function showFeedback(answer) {
     <figure class="cite">
       <blockquote class="cite__text" dir="auto">${esc(answer.quote)}</blockquote>
       <figcaption class="cite__meta">
-        <span class="pagebadge">صفحة ${answer.page}</span>
+        ${pageBadge(answer.page_kind, answer.page)}
         <bdi class="cite__src">${esc(answer.material)}</bdi>
       </figcaption>
     </figure>
@@ -217,6 +221,35 @@ function showFeedback(answer) {
     index += 1;
     renderQuestion();
   });
+}
+
+/**
+ * Open a stored quiz from History. Questions already answered are counted from
+ * the score History showed, so the final result covers the whole quiz.
+ */
+async function resumeQuiz(preferredId, { quizId, answered = 0, correct = 0 }) {
+  ctx.show("view-quiz");
+  reset();
+  try {
+    quiz = await api.getQuiz(quizId);
+  } catch (error) {
+    ctx.toast(error.message || "The quiz could not be opened.");
+    return;
+  }
+  subjectId = preferredId || quiz.subject_id;
+  const done = Math.min(answered, quiz.questions.length);
+  results = [
+    ...Array.from({ length: Math.min(correct, done) }, () => ({ correct: true, type: "" })),
+    ...Array.from({ length: Math.max(0, done - correct) }, () => ({ correct: false, type: "" })),
+  ];
+  index = done;
+  $("quizStart").hidden = true;
+  if (index >= quiz.questions.length) {
+    await finish();
+    return;
+  }
+  $("quizBody").hidden = false;
+  renderQuestion();
 }
 
 async function finish() {
@@ -265,7 +298,12 @@ async function finish() {
   ctx.refreshDashboard();
 }
 
-export async function openQuiz(preferredId) {
+export async function openQuiz(preferredId, options = {}) {
+  focus = options.focus || null;
+  if (options.quizId) {
+    await resumeQuiz(preferredId, options);
+    return;
+  }
   ctx.show("view-quiz");
   reset();
   const select = $("quizSubject");
@@ -290,4 +328,5 @@ export async function openQuiz(preferredId) {
   $("quizSub").textContent = subjects.length
     ? "Questions come only from the material in the subject you pick below. The answer stays hidden until you submit."
     : "A quiz is written from one subject's own pages, so it needs a subject with material first.";
+  if (focus && subjects.length) await startQuiz();
 }

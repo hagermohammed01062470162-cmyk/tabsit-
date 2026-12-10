@@ -46,13 +46,33 @@ class ConflictError(AppError):
 class UnsupportedFileError(AppError):
     code = "unsupported_file"
     status_code = 415
-    default_message = "الملف يجب أن يكون PDF أو صورة JPG أو PNG أو WEBP."
+    default_message = (
+        "الملف يجب أن يكون PDF أو صورة JPG أو PNG أو WEBP، "
+        "أو مستند md أو txt أو csv أو xlsx أو docx أو pptx."
+    )
 
 
 class FileTooLargeError(AppError):
     code = "file_too_large"
     status_code = 413
     default_message = "حجم الملف أكبر من الحد المسموح."
+
+
+class UrlNotAllowedError(AppError):
+    """A link the importer will not open: not http(s), or an address on this
+    machine or its local network, which a page must never be able to reach."""
+
+    code = "url_not_allowed"
+    status_code = 400
+    default_message = "هذا الرابط غير مسموح. استخدم رابطًا عامًا يبدأ بـ http أو https."
+
+
+class UrlFetchError(AppError):
+    """The link was allowed but its page could not be brought in."""
+
+    code = "url_fetch_failed"
+    status_code = 400
+    default_message = "تعذّر تحميل هذا الرابط. تأكد أنه يفتح في المتصفح ثم جرّب مرة أخرى."
 
 
 class UnreadableDocumentError(AppError):
@@ -111,6 +131,14 @@ class TimeZoneDataMissingError(AppError):
         "قاعدة بيانات المناطق الزمنية غير مثبتة: الحزمة tzdata غير موجودة. "
         "ثبّتها بالأمر pip install tzdata ثم أعد تشغيل التطبيق."
     )
+
+
+class ActivityNotFoundError(AppError):
+    """The id is not one of this student's history lines. A foreign id reads as missing."""
+
+    code = "activity_not_found"
+    status_code = 404
+    default_message = "السطر ده مش موجود في سجلك."
 
 
 class QuizNotFoundError(AppError):
@@ -197,6 +225,20 @@ class PlannerProposalExpiredError(AppError):
     default_message = (
         "هذا الاقتراح فيه جلسات بدأت بالفعل، فلم يُعتمد. اطلب اقتراحًا جديدًا من أوقاتك المتاحة الآن."
     )
+
+
+class PlannerMoveRefusedError(AppError):
+    """Moving a session was refused. The code is the engine's own reason
+    (outside_availability, overlaps_session, after_deadline, after_exam,
+    overlaps_exam), so a client can tell the cases apart."""
+
+    code = "planner_move_refused"
+    status_code = 409
+    default_message = "مقدرتش أنقل الجلسة للوقت ده."
+
+    def __init__(self, code: str, message: str) -> None:
+        self.code = code
+        super().__init__(message)
 
 
 class PlannerConflictError(AppError):

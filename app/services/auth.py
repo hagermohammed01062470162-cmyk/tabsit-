@@ -101,6 +101,42 @@ class AuthService:
             )
         return student, self._open(student)
 
+    def verify(self, student: Student, password: str) -> None:
+        """Prove the password again, or raise the same 401 sign-in raises.
+
+        Changing the password or the address, or deleting the account, needs the
+        password itself, because a stolen session alone must not be enough.
+        """
+        found = self._students.credentials(student.email)
+        if found is None or not passwords.verify_password(found[1], password or ""):
+            raise InvalidCredentialsError()
+
+    def change_password(
+        self, student: Student, *, current: str, new: str, keep_token: str | None
+    ) -> None:
+        """Replace the password and sign every other session out; this one stays."""
+        self.verify(student, current)
+        self._check_password(new)
+        self._students.set_password_hash(
+            student.id, passwords.hash_password(new, iterations=self._iterations)
+        )
+        self._sessions.delete_others(student.id, keep_token)
+
+    def change_email(self, student: Student, *, password: str, email: str) -> Student:
+        """Move the account to another address, after proving the password."""
+        self.verify(student, password)
+        address = normalize_email(email)
+        if not address:
+            raise InvalidRequestError("البريد الإلكتروني مطلوب.")
+        if address == student.email:
+            return student
+        return self._students.set_email(student.id, address)
+
+    def delete_account(self, student: Student, *, password: str) -> None:
+        """Remove the account and, by cascade, everything it owns."""
+        self.verify(student, password)
+        self._students.delete(student.id)
+
     def sign_out(self, token: str | None) -> None:
         """Revoke one session. A missing or unknown token is not an error."""
         if token:

@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from datetime import datetime, timedelta, timezone
+
+from fastapi import APIRouter, Depends, Query, status
 
 from app.api.deps import current_student, get_context
 from app.api.schemas import (
     UNAUTHORIZED_RESPONSE,
     ErrorResponse,
     MasteryDeltaView,
+    MasteryHistoryPoint,
+    MasteryHistoryResponse,
+    MasteryResetRequest,
     MasteryView,
     QuizAnswerRequest,
     QuizAnswerResponse,
@@ -18,6 +23,8 @@ from app.api.schemas import (
     QuizView,
 )
 from app.context import AppContext
+from app.core import zones
+from app.core.errors import SubjectNotFoundError
 from app.core.mastery import mastery_label
 from app.services.quiz import public_question
 from app.storage.students import Student
@@ -65,6 +72,7 @@ def generate_quiz(
         count=request.count,
         material_id=request.material_id,
         types=request.types,
+        focus=request.focus,
     )
     return _view(quiz, answered=0)
 
@@ -120,6 +128,7 @@ def answer_question(
         page=outcome.page,
         chunk_id=outcome.chunk_id,
         topic=outcome.topic,
+        page_kind=outcome.page_kind,
         score=QuizScoreView(
             answered=outcome.answered, correct=outcome.correct_count, total=outcome.total
         ),
@@ -155,3 +164,152 @@ def list_mastery(
         )
         for row in context.quiz_service().mastery(student.id, subject_id)
     ]
+
+
+#: The longest stretch the progress chart reads, in days.
+MAX_HISTORY_DAYS = 365
+
+
+@router.get(
+    "/api/subjects/{subject_id}/mastery/history",
+    response_model=MasteryHistoryResponse,
+    summary="ما أجبت عنه يومًا بيوم",
+    responses={404: {"model": ErrorResponse, "description": "المادة غير موجودة"}},
+)
+def mastery_history(
+    subject_id: str,
+    days: int = Query(default=90, ge=1, description="كم يومًا إلى الوراء (حتى 365)"),
+    topic: str | None = Query(default=None, max_length=200),
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> MasteryHistoryResponse:
+    """Per day: how many answers were graded and how many were right.
+
+    Read from the graded answers themselves, which are the record; days are the
+    student's own days. ``days`` is capped at 365.
+    """
+    if context.repository.get_subject(student.id, subject_id) is None:
+        raise SubjectNotFoundError()
+    span = min(days, MAX_HISTORY_DAYS)
+    zone = zones.resolve(student.timezone or zones.DEFAULT_ZONE)
+    offset = datetime.now(zone).utcoffset() or timedelta(0)
+    since = (datetime.now(timezone.utc) - timedelta(days=span)).isoformat(timespec="seconds")
+    rows = context.repository.mastery_history(
+        student.id,
+        subject_id,
+        since=since,
+        offset_minutes=int(offset.total_seconds() // 60),
+        topic=topic,
+    )
+    return MasteryHistoryResponse(
+        subject_id=subject_id,
+        points=[
+            MasteryHistoryPoint(
+                date=row.date,
+                answered=row.answered,
+                correct=row.correct,
+                accuracy=round(row.correct / row.answered, 4) if row.answered else 0.0,
+            )
+            for row in rows
+        ],
+    )
+
+
+@router.post(
+    "/api/subjects/{subject_id}/mastery/reset",
+    response_model=list[MasteryView],
+    summary="صفّر الإتقان لموضوع أو لمادة كاملة",
+    responses={404: {"model": ErrorResponse, "description": "المادة غير موجودة"}},
+)
+def reset_mastery(
+    payload: MasteryResetRequest,
+    subject_id: str,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> list[MasteryView]:
+    """Forget the mastery estimate for one topic, or for the whole subject.
+
+    The graded answers stay (they are the history the progress chart draws), and
+    so does the learning profile (which explanation worked is a different claim).
+    Returns the subject's mastery as it now stands.
+    """
+    if context.repository.get_subject(student.id, subject_id) is None:
+        raise SubjectNotFoundError()
+    context.repository.delete_mastery(student.id, subject_id, payload.topic)
+    return list_mastery(subject_id, student=student, context=context)
+
+
+# --- Which explanation works: the strategy comparison -------------------------
+
+
+@router.get(
+    "/api/learning-profile/strategies",
+    summary="مقارنة طرق الشرح: أي طريقة نجحت فعلاً",
+)
+def strategy_comparison(
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> dict:
+    """Per subject, every strategy with the accuracy the selector would read.
+
+    A subject's own answers decide a strategy once the subject has measured it
+    enough; until then the whole account's figure is used, and the row says so.
+    """
+    from app.core.teaching import get_strategy, primary_strategy
+    from app.storage.profiles import MIN_SUBJECT_ATTEMPTS
+
+    def describe(strategy_id: str) -> tuple[str, str, str]:
+        """Name, family and purpose for a strategy id, tolerating a retired one."""
+        try:
+            strategy = get_strategy(strategy_id)
+        except KeyError:
+            return strategy_id, "", ""
+        return strategy.name, strategy.family, strategy.purpose
+
+    subjects = []
+    for subject in context.repository.list_subjects(student.id):
+        own = context.profiles.strategy_performance(
+            student_id=student.id, subject_id=subject.id
+        )
+        merged = context.profiles.performance_for(
+            student_id=student.id, subject_id=subject.id
+        )
+        if not merged:
+            continue
+        # A subject that has measured anything is described by its own numbers
+        # only; the student-wide figure is shown only until it has any.
+        measured_here = any(
+            bucket["attempts"] >= MIN_SUBJECT_ATTEMPTS for bucket in own.values()
+        )
+        shown = own if measured_here else merged
+        rows = []
+        for strategy_id, bucket in shown.items():
+            name, family, purpose = describe(strategy_id)
+            rows.append(
+                {
+                    "strategy_id": strategy_id,
+                    "name": name,
+                    "family": family,
+                    "purpose": purpose,
+                    "exposures": bucket["exposures"],
+                    "attempts": bucket["attempts"],
+                    "correct": bucket["correct"],
+                    "accuracy": bucket["accuracy"],
+                    # "subject" means these are this subject's own answers;
+                    # "account" means the subject has not measured it yet and the
+                    # student-wide figure is standing in.
+                    "scope": "subject" if measured_here else "account",
+                }
+            )
+        rows.sort(key=lambda row: (row["attempts"] == 0, -row["accuracy"], -row["attempts"]))
+        strategy, reason = primary_strategy(performance=merged)
+        subjects.append(
+            {
+                "subject_id": subject.id,
+                "name": subject.name,
+                "strategies": rows,
+                "chosen": {"strategy_id": strategy.id, "name": strategy.name, "reason": reason},
+            }
+        )
+
+    return {"subjects": subjects}

@@ -33,6 +33,8 @@ class RetrievedPassage:
     score: float
     #: What extraction made of this passage's page: ok, repaired or suspect.
     text_quality: str = "ok"
+    #: What the material calls ``page``: page, slide, sheet, table or file.
+    page_kind: str = "page"
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,7 @@ class Retriever:
                 lexical_score=float(lexical[row]),
                 score=float(fused[row]),
                 text_quality=index.chunks[row].text_quality,
+                page_kind=index.chunks[row].page_kind,
             )
             for row in selected
         )

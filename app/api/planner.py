@@ -26,23 +26,30 @@ from app.api.schemas import (
     PlannerAvailabilityUpdate,
     PlannerCompleteRequest,
     PlannerCompleteResponse,
+    PlannerConflictView,
     PlannerDecisionResponse,
+    PlannerDeferredView,
     PlannerExamCreate,
     PlannerExamView,
+    PlannerMoveRequest,
     PlannerPreferencesResponse,
     PlannerPreferencesUpdate,
     PlannerProposalResponse,
     PlannerProposalView,
     PlannerProposeRequest,
     PlannerRejectRequest,
+    PlannerResolveRequest,
     PlannerScheduleResponse,
     PlannerSessionView,
     PlannerStateView,
     PlannerTaskCreate,
     PlannerTaskView,
+    PlannerTrimmedView,
     PlannerUnscheduledView,
 )
 from app.context import AppContext
+from app.core.arabic_text import arabic_count
+from app.core.scheduler import MIN_SESSION_MINUTES
 from app.storage.students import Student
 
 router = APIRouter(prefix="/api/planner", tags=["planner"], responses=UNAUTHORIZED_RESPONSE)
@@ -51,6 +58,10 @@ ERROR_RESPONSES = {
     400: {"model": ErrorResponse, "description": "بيانات الخطة غير صحيحة"},
     409: {"model": ErrorResponse, "description": "لا يوجد اقتراح مطابق أو انتهت صلاحيته"},
 }
+
+
+#: The two routes that name an id the student may no longer have.
+_NOT_FOUND = {404: {"model": ErrorResponse, "description": "الاقتراح أو الجلسة غير موجودة"}}
 
 
 # --- views -----------------------------------------------------------------
@@ -104,6 +115,43 @@ def _session_view(item: Mapping[str, Any]) -> PlannerSessionView:
     )
 
 
+#: Why the first item took the hours, said about that item.
+_CONFLICT_REASON_TEXT = {
+    "priority": "«{title}» أولويته أعلى، فخد الوقت ده الأول.",
+    "deadline": "«{title}» ميعاده أقرب، فخد الوقت ده الأول.",
+    "weak_topic": "«{title}» في موضوع محتاج تقوية أكتر، فخد الوقت ده الأول.",
+    "exam_fixed": "«{title}» تحضير لامتحان ميعاده ثابت، فخد الوقت ده الأول.",
+}
+
+
+def _isolated(title: str) -> str:
+    """A title wrapped in first-strong isolates, so a Latin title inside an Arabic
+    sentence keeps its own direction and the quotes around it stay in place."""
+    return f"\u2068{title}\u2069"
+
+
+def _conflict_view(conflict: Mapping[str, Any]) -> PlannerConflictView:
+    winners = conflict.get("winning_items") or []
+    top = max(winners, key=lambda item: int(item["minutes"]))["title"] if winners else ""
+    return PlannerConflictView(
+        id=conflict["id"],
+        window=conflict["window"],
+        losing_item=conflict["losing_item"],
+        winning_items=winners,
+        reason=conflict["reason"],
+        message=_CONFLICT_REASON_TEXT[conflict["reason"]].format(title=_isolated(top)),
+    )
+
+
+def _trimmed_message(title: str, minutes: int) -> str:
+    """One line for a remainder too short to schedule, in the screen's own words."""
+    unit = arabic_count(minutes, "دقيقة", "دقيقتين", "دقايق", "دقيقة")
+    return (
+        f"سابنا {minutes} {unit} زيادة على «{_isolated(title)}» — "
+        f"أقل من أقل مدة جلسة ({MIN_SESSION_MINUTES} دقيقة)."
+    )
+
+
 def _proposal_view(proposal: Mapping[str, Any]) -> PlannerProposalView:
     return PlannerProposalView(
         id=proposal["id"],
@@ -119,6 +167,24 @@ def _proposal_view(proposal: Mapping[str, Any]) -> PlannerProposalView:
                 priority=item["priority"],
             )
             for item in proposal.get("unscheduled") or []
+        ],
+        trimmed=[
+            PlannerTrimmedView(
+                item_id=item["item_id"],
+                title=item["title"],
+                minutes=int(item["minutes"]),
+                message=_trimmed_message(item["title"], int(item["minutes"])),
+            )
+            for item in proposal.get("trimmed") or []
+        ],
+        conflicts=[_conflict_view(conflict) for conflict in proposal.get("conflicts") or []],
+        deferred=[
+            PlannerDeferredView(
+                item_id=item["item_id"],
+                title=item["title"],
+                remaining_minutes=int(item["remaining_minutes"]),
+            )
+            for item in proposal.get("deferred") or []
         ],
     )
 
@@ -207,6 +273,53 @@ def approve_schedule(
         approved_at=result["approved_at"],
         sessions=[_session_view(session) for session in result["schedule"]],
     )
+
+
+@router.post(
+    "/resolve",
+    response_model=PlannerProposalResponse,
+    summary="اختار مين ياخد الوقت في تعارض، وأعِد بناء الاقتراح",
+    responses={**ERROR_RESPONSES, **_NOT_FOUND},
+)
+def resolve_conflict(
+    payload: PlannerResolveRequest,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> PlannerProposalResponse:
+    """Keep ``keep_item_id`` and defer the other side of the conflict.
+
+    The deferred item is left out of this proposal only and listed under
+    ``deferred``; the saved task is untouched, so it is back in the next
+    proposal. The rebuilt proposal replaces the pending one, and approving it
+    approves exactly what was shown.
+    """
+    result = context.planner.resolve(
+        student_id=student.id,
+        proposal_id=payload.proposal_id,
+        conflict_id=payload.conflict_id,
+        keep_item_id=payload.keep_item_id,
+    )
+    return PlannerProposalResponse(proposal=_proposal_view(result["proposal"]))
+
+
+@router.post(
+    "/sessions/move",
+    response_model=PlannerSessionView,
+    summary="انقل جلسة معتمدة لوقت جديد",
+    responses={**ERROR_RESPONSES, **_NOT_FOUND},
+)
+def move_session(
+    payload: PlannerMoveRequest,
+    student: Student = Depends(current_student),
+    context: AppContext = Depends(get_context),
+) -> PlannerSessionView:
+    """Move one approved session, checked against availability, other sessions,
+    the task's deadline, the exam time and every fixed exam. A refusal is a 409
+    whose code is the reason and whose sentence says it in Arabic."""
+    result = context.planner.move_session(
+        student_id=student.id, session_id=payload.session_id, start=payload.start
+    )
+    return _session_view(result["session"])
 
 
 @router.post(

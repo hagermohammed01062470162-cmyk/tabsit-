@@ -26,6 +26,7 @@ from app.api import (
     agent,
     ask,
     auth,
+    export,
     external,
     health,
     materials,
@@ -150,6 +151,7 @@ def create_app(
     app.include_router(planner.router)
     app.include_router(settings_api.router)
     app.include_router(agent.router)
+    app.include_router(export.router)
 
     # The frontend is mounted last, so /api, /docs, /openapi.json and /health are
     # matched first and only unknown paths fall through to the static files.

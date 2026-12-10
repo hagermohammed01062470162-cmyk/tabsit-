@@ -27,7 +27,10 @@ class Settings(BaseSettings):
     # --- service -----------------------------------------------------------
     app_name: str = "Tabsit RAG API"
     data_dir: Path = Path("data")
-    max_upload_mb: int = 25
+    max_upload_mb: int = 50
+    # Importing a page from a URL: the most body bytes read, and the time allowed.
+    url_max_mb: int = 10
+    url_timeout_s: float = 15.0
     # The approved static frontend, served at "/" by the same process.
     static_dir: Path = Path("frontend")
     # Empty means same-origin only, which is how the app is served. Set it (JSON
@@ -166,6 +169,12 @@ class Settings(BaseSettings):
     # page. Both numbers are the whole cost rule; change them, not the code.
     vision_min_chars: int = 200
     vision_min_image_ratio: float = 0.35
+    # A second way in, for a diagram drawn as vector paths (no picture to find):
+    # a PDF page with at least this many non-empty lines, of which at least this
+    # share are shorter than 40 characters, reads as a diagram's labels and is
+    # rendered and transcribed. Measured from the text layer alone.
+    vision_min_label_lines: int = 6
+    vision_min_label_share: float = 0.6
     # Hard cap per upload, so a 100-page scan cannot become 100 model calls.
     vision_max_pages: int = 20
     # The model id for image input. Empty means `llm_model`, which is multimodal

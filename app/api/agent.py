@@ -13,12 +13,14 @@ from app.api.schemas import (
     UNAUTHORIZED_RESPONSE,
     AgentAnswerView,
     AgentChatRequest,
+    AgentPartView,
     AgentSourceView,
     ErrorResponse,
     StrategyStepView,
 )
 from app.context import AppContext
-from app.core.errors import SubjectNotFoundError
+from app.core.errors import InvalidRequestError, SubjectNotFoundError
+from app.core.teaching import STRATEGY_IDS
 from app.storage.students import Student
 
 router = APIRouter(prefix="/api", tags=["agent"], responses=UNAUTHORIZED_RESPONSE)
@@ -49,11 +51,14 @@ def chat(
     """
     if context.repository.get_subject(student.id, payload.subject_id) is None:
         raise SubjectNotFoundError()
+    if payload.strategy_id is not None and payload.strategy_id not in STRATEGY_IDS:
+        raise InvalidRequestError("طريقة الشرح دي مش موجودة.")
 
     agent = context.teaching_agent(student_id=student.id, subject_id=payload.subject_id)
     answer = agent.respond(
         message=payload.message,
         history=[message.model_dump() for message in payload.history],
+        strategy_id=payload.strategy_id,
     )
     return AgentAnswerView(
         answer=answer.answer,
@@ -63,6 +68,7 @@ def chat(
                 material=source.material,
                 page=source.page,
                 text_quality=source.text_quality,
+                page_kind=source.page_kind,
                 start=source.span[0],
                 end=source.span[1],
                 quote=source.quote,
@@ -80,4 +86,6 @@ def chat(
         unsourced_numbers=answer.unsourced_numbers,
         steps=answer.steps,
         language=answer.language,
+        parts=[AgentPartView(**part) for part in answer.parts],
+        alternative_strategy_id=answer.alternative_strategy_id,
     )

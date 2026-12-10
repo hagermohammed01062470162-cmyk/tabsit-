@@ -15,6 +15,7 @@ If a PDF exposes neither, chunks carry no heading.
 
 from __future__ import annotations
 
+import io
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -25,6 +26,9 @@ from app.core.arabic_text import RepairedText, repair_extracted_text
 from app.core.errors import UnreadableDocumentError
 from app.core.tables import normalize_tables
 from app.core.vision import page_image_ratio, to_jpeg
+
+#: A line shorter than this is a label, not a line of prose.
+SHORT_LINE_CHARS = 40
 
 _HEADING_MAX_CHARS = 70
 _HEADING_MAX_WORDS = 9
@@ -61,6 +65,11 @@ class PageText:
     #: "suspect" (Arabic letters that still do not read as words).
     quality: str = "ok"
     notes: tuple[str, ...] = ()
+    #: Non-empty lines on the page, and the share of them shorter than
+    #: :data:`SHORT_LINE_CHARS`. Many short lines and no prose is what the text
+    #: layer of a diagram drawn as vector paths looks like: its labels.
+    line_count: int = 0
+    short_line_share: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -167,6 +176,7 @@ def extract_pdf(
                 if want_images
                 else (0.0, None)
             )
+            line_count, short_share = line_shape(text)
             pages.append(
                 PageText(
                     number=number,
@@ -176,6 +186,8 @@ def extract_pdf(
                     image_jpeg=jpeg,
                     quality=repaired.quality,
                     notes=repaired.notes,
+                    line_count=line_count,
+                    short_line_share=short_share,
                 )
             )
         title = _title(reader)
@@ -190,6 +202,44 @@ def extract_pdf(
         raise UnreadableDocumentError()
 
     return MaterialText(title=title, pages=tuple(pages))
+
+
+def line_shape(text: str) -> tuple[int, float]:
+    """``(non-empty lines, share of them shorter than SHORT_LINE_CHARS)``."""
+    lines = [line.strip() for line in (text or "").split("\n") if line.strip()]
+    if not lines:
+        return 0, 0.0
+    short = sum(1 for line in lines if len(line) < SHORT_LINE_CHARS)
+    return len(lines), short / len(lines)
+
+
+def render_page_jpeg(path: Path, number: int, *, max_side: int, quality: int) -> bytes | None:
+    """One PDF page drawn as a JPEG, for a page whose content is vector paths.
+
+    pypdf reads text and embedded pictures but cannot draw a page, so a diagram
+    made of lines and boxes has nothing to send to the model. ``pypdfium2`` is
+    imported here, only when such a page exists; without it, or on any failure,
+    the page keeps its plain text exactly as a failed transcription does.
+    """
+    try:
+        import pypdfium2 as pdfium
+    except ImportError:
+        return None
+    document = None
+    try:
+        document = pdfium.PdfDocument(str(path))
+        page = document[number - 1]
+        width, height = page.get_size()
+        scale = max_side / max(float(width), float(height), 1.0)
+        image = page.render(scale=scale).to_pil().convert("RGB")
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=quality, optimize=True)
+        return buffer.getvalue()
+    except Exception:  # pragma: no cover - depends on the PDF and the renderer
+        return None
+    finally:
+        if document is not None:
+            document.close()
 
 
 def _page_raster(page, *, max_side: int, quality: int) -> tuple[float, bytes | None]:

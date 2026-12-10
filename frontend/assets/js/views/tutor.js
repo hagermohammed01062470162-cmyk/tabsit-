@@ -7,7 +7,7 @@
  */
 
 import api from "../api.js";
-import { qualityNote } from "../citation.js";
+import { pageBadge, qualityNote } from "../citation.js";
 import { esc } from "../datetime.js";
 import { formatText } from "../richtext.js";
 
@@ -36,6 +36,7 @@ export function initTutor(context) {
     $("tutorInput").focus({ preventScroll: true });
   });
   $("tutorForm").addEventListener("submit", onSubmit);
+  $("tutorThread").addEventListener("click", onThreadClick);
   $("openTutorBtn").addEventListener("click", () => openTutor());
 }
 
@@ -83,8 +84,30 @@ export async function openTutor(preferredId) {
 async function onSubmit(event) {
   event.preventDefault();
   const message = $("tutorInput").value.trim();
-  if (!message || !subjectId) return;
+  if (!message || !subjectId || $("tutorBtn").disabled) return;
+  $("tutorInput").value = "";
+  await send(message);
+}
 
+/** A part, a quiz on a part, or the same question explained another way. */
+async function onThreadClick(event) {
+  const part = event.target.closest("[data-explain-part]");
+  if (part) {
+    await send(`اشرح: ${part.dataset.explainPart}`);
+    return;
+  }
+  const quiz = event.target.closest("[data-quiz-part]");
+  if (quiz) {
+    await ctx.quizFor(subjectId, { focus: quiz.dataset.quizPart });
+    return;
+  }
+  const another = event.target.closest("[data-another]");
+  if (another) await send(another.dataset.question, another.dataset.another);
+}
+
+/** One turn: the question goes up, the answer is appended under the earlier ones. */
+async function send(message, strategyId = null) {
+  if ($("tutorBtn").disabled) return;
   const button = $("tutorBtn");
   const label = button.textContent;
   button.disabled = true;
@@ -99,12 +122,11 @@ async function onSubmit(event) {
         <span class="tagline">Thinking it through from your own pages…</span>
       </article>
     </div>`);
-  $("tutorInput").value = "";
 
   try {
-    const answer = await api.agentChat(subjectId, message, history.slice(-HISTORY_LIMIT));
+    const answer = await api.agentChat(subjectId, message, history.slice(-HISTORY_LIMIT), strategyId);
     const pending = $("tutorPending");
-    if (pending) pending.outerHTML = renderAnswer(answer);
+    if (pending) pending.outerHTML = renderAnswer(answer, message);
     history.push({ role: "user", content: message });
     history.push({ role: "assistant", content: answer.answer });
   } catch (error) {
@@ -123,12 +145,33 @@ async function onSubmit(event) {
   }
 }
 
-function renderAnswer(answer) {
+/** The parts of the topic, each with its strategy and its two actions. */
+function renderParts(answer) {
+  const parts = answer.parts || [];
+  if (!parts.length) return "";
+  return `
+    <section class="parts" dir="rtl">
+      <ul class="plist">${parts.map((part) => `
+        <li class="plist__row">
+          <span class="plist__main">
+            <span class="plist__title" dir="auto">${esc(part.title)}</span>
+            ${part.one_line ? `<span class="plist__meta" dir="auto">${esc(part.one_line)}</span>` : ""}
+            <span class="plist__meta" dir="auto">${esc(part.strategy_name)}</span>
+          </span>
+          <span class="formrow">
+            <button class="btn btn--soft btn--small" type="button" data-explain-part="${esc(part.title)}">اشرح الجزء ده</button>
+            <button class="btn btn--soft btn--small" type="button" data-quiz-part="${esc(part.title)}">اختبرني على الجزء ده</button>
+          </span>
+        </li>`).join("")}</ul>
+    </section>`;
+}
+
+function renderAnswer(answer, question = "") {
   const sources = (answer.sources || []).map((source) => `
     <figure class="cite">
       <div class="cite__text" dir="auto">${formatText(source.quote)}</div>
       <figcaption class="cite__meta">
-        <span class="pagebadge">صفحة ${esc(source.page)}</span>
+        ${pageBadge(source.page_kind, source.page)}
         <span class="cite__src" dir="auto">${esc(source.material)}</span>
       </figcaption>
       ${qualityNote(source.text_quality)}
@@ -191,5 +234,9 @@ function renderAnswer(answer) {
       ${steps}
       ${sources}
       ${none}
+      ${renderParts(answer)}
+      ${answer.alternative_strategy_id && (answer.sources || []).length && question
+    ? `<div class="formrow"><button class="btn btn--soft btn--small" type="button" dir="rtl" data-another="${esc(answer.alternative_strategy_id)}" data-question="${esc(question)}">اشرح بطريقة تانية</button></div>`
+    : ""}
     </article>`;
 }

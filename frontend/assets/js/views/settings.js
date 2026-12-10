@@ -15,21 +15,22 @@ const $ = (id) => document.getElementById(id);
 
 //: The words the delete action asks for. The server checks them again.
 const CONFIRM = "احذف بياناتي";
+//: The words deleting the account asks for: different words, a different action.
+const CONFIRM_ACCOUNT = "احذف حسابي";
 
 let ctx = null;
 let wired = false;
 let current = null;
 
 /** Put the chosen appearance on the document, which every screen reads. */
-export function applyTheme({ animate = false } = {}) {
-  // Dark is not offered until it passes the contrast check on every screen, so
-  // the app is light-only: whatever is stored, the page renders light.
+export function applyTheme(theme, { animate = false } = {}) {
   const root = document.documentElement;
-  if (animate) {
+  const next = theme === "dark" ? "dark" : "light";
+  if (animate && root.dataset.theme !== next) {
     root.classList.add("theme-switching");
     setTimeout(() => root.classList.remove("theme-switching"), 320);
   }
-  root.dataset.theme = "light";
+  root.dataset.theme = next;
 }
 
 /**
@@ -42,10 +43,10 @@ export async function applyStoredTheme() {
   try {
     const settings = await settingsApi.read();
     current = settings;
-    applyTheme();
+    applyTheme(settings.appearance);
     return settings;
   } catch {
-    applyTheme();
+    applyTheme("light");
     return null;
   }
 }
@@ -60,7 +61,14 @@ function fact(label, value, extra) {
 
 function render(settings) {
   current = settings;
-  applyTheme({ animate: true });
+  applyTheme(settings.appearance, { animate: true });
+
+  const appearance = $("appearanceChoices");
+  if (appearance) {
+    appearance.querySelectorAll("input[name=appearance]").forEach((input) => {
+      input.checked = input.value === settings.appearance;
+    });
+  }
 
   const images = $("readImagesChoices");
   if (images) {
@@ -76,6 +84,8 @@ function render(settings) {
       fact("Email", settings.account.email || "—"),
     ].join("");
   }
+  const email = $("emailNew");
+  if (email && document.activeElement !== email) email.value = settings.account.email || "";
 
   const server = $("serverFacts");
   if (server) {
@@ -123,6 +133,35 @@ export function initSettings(context) {
     });
   }
 
+  $("appearanceChoices").addEventListener("change", (event) => {
+    const input = event.target.closest("input[name=appearance]");
+    if (input) save({ appearance: input.value });
+  });
+
+  $("passwordForm").addEventListener("submit", onChangePassword);
+  $("emailForm").addEventListener("submit", onChangeEmail);
+  $("exportLink").addEventListener("click", () => toast("بيتجهز ملف بياناتك…"));
+
+  const accountFields = [$("accountDeletePassword"), $("accountDeleteConfirm")];
+  const ready = () => Boolean($("accountDeletePassword").value) && $("accountDeleteConfirm").value.trim() === CONFIRM_ACCOUNT;
+  accountFields.forEach((input) => input.addEventListener("input", () => {
+    $("deleteAccountBtn").disabled = !ready();
+  }));
+  $("deleteAccountBtn").addEventListener("click", async () => {
+    if (!ready()) return;
+    const button = $("deleteAccountBtn");
+    button.disabled = true;
+    try {
+      await settingsApi.deleteAccount($("accountDeletePassword").value, $("accountDeleteConfirm").value.trim());
+      accountFields.forEach((input) => { input.value = ""; });
+      applyTheme("light");
+      if (ctx && typeof ctx.signedOut === "function") await ctx.signedOut("Your account is deleted.");
+    } catch (error) {
+      toast(error.message || "مقدرتش أحذف الحساب.");
+      button.disabled = !ready();
+    }
+  });
+
   const field = $("deleteConfirm");
   const button = $("deleteDataBtn");
   if (field && button) {
@@ -144,6 +183,50 @@ export function initSettings(context) {
         button.disabled = field.value.trim() !== CONFIRM;
       }
     });
+  }
+}
+
+function toast(message) {
+  if (ctx && typeof ctx.toast === "function") ctx.toast(message);
+}
+
+async function onChangePassword(event) {
+  event.preventDefault();
+  const hint = $("accountHint");
+  const next = $("passwordNew").value;
+  if (next !== $("passwordRepeat").value) {
+    hint.textContent = "كلمة المرور الجديدة وتأكيدها مش زي بعض.";
+    return;
+  }
+  const button = $("passwordBtn");
+  button.disabled = true;
+  hint.textContent = "";
+  try {
+    await settingsApi.changePassword($("passwordCurrent").value, next);
+    ["passwordCurrent", "passwordNew", "passwordRepeat"].forEach((id) => { $(id).value = ""; });
+    toast("تم تغيير كلمة المرور.");
+  } catch (error) {
+    hint.textContent = error.message || "مقدرتش أغيّر كلمة المرور.";
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function onChangeEmail(event) {
+  event.preventDefault();
+  const hint = $("accountHint");
+  const button = $("emailBtn");
+  button.disabled = true;
+  hint.textContent = "";
+  try {
+    await settingsApi.changeEmail($("emailPassword").value, $("emailNew").value.trim());
+    $("emailPassword").value = "";
+    toast("تم تغيير البريد الإلكتروني.");
+    await load();
+  } catch (error) {
+    hint.textContent = error.message || "مقدرتش أغيّر البريد الإلكتروني.";
+  } finally {
+    button.disabled = false;
   }
 }
 

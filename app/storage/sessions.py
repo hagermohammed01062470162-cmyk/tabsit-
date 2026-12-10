@@ -97,6 +97,15 @@ class SessionRepository:
         with self._connection() as connection:
             connection.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash(token),))
 
+    def delete_others(self, student_id: str, keep_token: str | None) -> int:
+        """Sign every other device out: all of a student's sessions but this one."""
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM sessions WHERE student_id = ? AND token_hash != ?",
+                (student_id, token_hash(keep_token) if keep_token else ""),
+            )
+            return cursor.rowcount
+
     def delete_expired(self) -> int:
         """Housekeeping: drop sessions that can no longer be used."""
         with self._connection() as connection:

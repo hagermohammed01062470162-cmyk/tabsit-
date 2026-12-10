@@ -12,7 +12,7 @@ import json
 import sqlite3
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterator, Sequence
 
@@ -72,6 +72,8 @@ class QuizQuestionInput:
     reference: str = ""
     language: str = "ar"
     rubric: str = ""
+    #: What the cited unit is called: page, slide, sheet, table or file.
+    page_kind: str = "page"
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,7 @@ class QuizQuestion:
     reference: str = ""
     language: str = "ar"
     rubric: str = ""
+    page_kind: str = "page"
 
 
 @dataclass(frozen=True)
@@ -118,6 +121,20 @@ class ActivityEvent:
     at: str
     subject: str | None
     action: str | None = None
+    #: The quiz a quiz line points at; None for a question.
+    ref_id: str | None = None
+    #: What the line showed when it was written (a question's answer and quotes).
+    detail: dict = field(default_factory=dict)
+    subject_id: str | None = None
+
+
+@dataclass(frozen=True)
+class DailyAnswers:
+    """What a student answered on one day."""
+
+    date: str
+    answered: int
+    correct: int
 
 
 @dataclass(frozen=True)
@@ -147,6 +164,8 @@ class Material:
     kind: str = "pdf"
     vision_pages: int = 0
     vision_failed: int = 0
+    #: page, slide, sheet, table or file: what one numbered unit of it is called.
+    page_kind: str = "page"
 
 
 #: Everything a student owns, in the order deleting it leaves no orphans.
@@ -295,6 +314,7 @@ class Repository:
         kind: str = "pdf",
         vision_pages: int = 0,
         vision_failed: int = 0,
+        page_kind: str = "page",
     ) -> Material:
         created_at = db.now_iso()
         if len(chunks) != len(vectors):
@@ -319,8 +339,8 @@ class Repository:
                         """
                         INSERT INTO materials
                             (id, student_id, subject_id, seq, filename, stored_path, page_count,
-                             char_count, kind, vision_pages, vision_failed, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                             char_count, kind, vision_pages, vision_failed, page_kind, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
                             material_id,
@@ -334,6 +354,7 @@ class Repository:
                             kind,
                             vision_pages,
                             vision_failed,
+                            page_kind,
                             created_at,
                         ),
                     )
@@ -391,6 +412,7 @@ class Repository:
             kind=kind,
             vision_pages=vision_pages,
             vision_failed=vision_failed,
+            page_kind=page_kind,
         )
 
     def list_materials(self, student_id: str, subject_id: str) -> list[Material]:
@@ -398,7 +420,7 @@ class Repository:
             rows = connection.execute(
                 """
                 SELECT m.id, m.subject_id, m.seq, m.filename, m.page_count, m.char_count,
-                       m.kind, m.vision_pages, m.vision_failed, m.created_at,
+                       m.kind, m.vision_pages, m.vision_failed, m.page_kind, m.created_at,
                        (SELECT COUNT(*) FROM chunks c WHERE c.material_id = m.id) AS chunk_count
                 FROM materials m
                 WHERE m.subject_id = ? AND m.student_id = ?
@@ -419,6 +441,7 @@ class Repository:
                 kind=row["kind"],
                 vision_pages=row["vision_pages"],
                 vision_failed=row["vision_failed"],
+                page_kind=row["page_kind"] or "page",
             )
             for row in rows
         ]
@@ -497,13 +520,91 @@ class Repository:
         except sqlite3.Error as exc:  # pragma: no cover - defensive
             raise StorageError() from exc
 
+    def stored_paths(self, student_id: str) -> list[str]:
+        """Every stored file this student owns, as paths relative to the data folder."""
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT stored_path FROM materials WHERE student_id = ?", (student_id,)
+            ).fetchall()
+        return [str(row["stored_path"]) for row in rows]
+
+    def export_rows(self, student_id: str) -> dict:
+        """Everything this student made, as plain rows, for the data export.
+
+        Materials are described, not included: no file bytes and no stored path.
+        Chunks and their vectors are derived from the files and are left out.
+        """
+        with self._connection() as connection:
+
+            def rows(sql: str) -> list[dict]:
+                return [dict(row) for row in connection.execute(sql, (student_id,)).fetchall()]
+
+            subjects = rows(
+                "SELECT id, name, created_at FROM subjects WHERE student_id = ? ORDER BY created_at"
+            )
+            materials = rows(
+                "SELECT m.id, m.subject_id, m.filename, m.kind, m.page_kind, m.page_count, "
+                "m.char_count, m.vision_pages, m.vision_failed, m.created_at, "
+                "(SELECT COUNT(*) FROM chunks c WHERE c.material_id = m.id) AS chunk_count "
+                "FROM materials m WHERE m.student_id = ? ORDER BY m.subject_id, m.seq"
+            )
+            quizzes = rows(
+                "SELECT id, subject_id, created_at FROM quizzes WHERE student_id = ? "
+                "ORDER BY created_at"
+            )
+            questions = rows(
+                "SELECT quiz_id, id, ordinal, kind, question, options, correct_index, correct_bool, "
+                "accepted, reference, explanation, quote, material, page, page_kind, topic, "
+                "language FROM quiz_questions WHERE student_id = ? ORDER BY quiz_id, ordinal"
+            )
+            answers = rows(
+                "SELECT quiz_id, question_id, kind, chosen_index, answer_text, correct, answered_at "
+                "FROM quiz_answers WHERE student_id = ? ORDER BY answered_at"
+            )
+            mastery = rows(
+                "SELECT subject_id, topic, value, attempts, correct, updated_at FROM mastery "
+                "WHERE student_id = ? ORDER BY subject_id, topic"
+            )
+            activity = rows(
+                "SELECT id, kind, subject_id, text, ref_id, detail, created_at FROM activity_events "
+                "WHERE student_id = ? ORDER BY created_at"
+            )
+        by_quiz: dict[str, dict] = {quiz["id"]: {**quiz, "questions": []} for quiz in quizzes}
+        answer_of = {(row["quiz_id"], row["question_id"]): row for row in answers}
+        for question in questions:
+            for key in ("options", "accepted"):
+                question[key] = json.loads(question[key] or "[]")
+            answer = answer_of.get((question["quiz_id"], question["id"]))
+            question["your_answer"] = (
+                None
+                if answer is None
+                else {
+                    "chosen_index": answer["chosen_index"],
+                    "answer_text": answer["answer_text"],
+                    "correct": bool(answer["correct"]),
+                    "answered_at": answer["answered_at"],
+                }
+            )
+            quiz = by_quiz.get(question.pop("quiz_id"))
+            if quiz is not None:
+                quiz["questions"].append(question)
+        for event in activity:
+            event["detail"] = json.loads(event["detail"] or "{}")
+        return {
+            "subjects": subjects,
+            "materials": materials,
+            "quizzes": list(by_quiz.values()),
+            "mastery": mastery,
+            "activity": activity,
+        }
+
     # --- retrieval rows ----------------------------------------------------
     def load_chunk_records(self, student_id: str, subject_id: str) -> list[ChunkRecord]:
         with self._connection() as connection:
             rows = connection.execute(
                 """
                 SELECT c.id, c.page, c.heading, c.text, c.norm_text, c.embedding,
-                       c.text_quality, m.filename, m.id AS material_id
+                       c.text_quality, m.filename, m.id AS material_id, m.page_kind
                 FROM chunks c JOIN materials m ON m.id = c.material_id
                 WHERE c.subject_id = ? AND c.student_id = ?
                 ORDER BY m.seq, c.page, c.ordinal
@@ -521,34 +622,98 @@ class Repository:
                 vector=np.frombuffer(row["embedding"], dtype=np.float32),
                 material_id=str(row["material_id"]),
                 text_quality=row["text_quality"] or "ok",
+                page_kind=row["page_kind"] or "page",
             )
             for row in rows
         ]
 
     # --- activity feed -----------------------------------------------------
     def record_activity(
-        self, student_id: str, *, subject_id: str | None, kind: str, text: str
+        self,
+        student_id: str,
+        *,
+        subject_id: str | None,
+        kind: str,
+        text: str,
+        ref_id: str | None = None,
+        detail: dict | None = None,
     ) -> None:
         """Append one entry to the student's recent-activity feed."""
         with self._connection() as connection:
             connection.execute(
-                "INSERT INTO activity_events (id, student_id, subject_id, kind, text, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (uuid.uuid4().hex, student_id, subject_id, kind, text.strip()[:300], db.now_iso()),
+                "INSERT INTO activity_events "
+                "(id, student_id, subject_id, kind, text, created_at, ref_id, detail) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    uuid.uuid4().hex,
+                    student_id,
+                    subject_id,
+                    kind,
+                    text.strip()[:300],
+                    db.now_iso(),
+                    ref_id,
+                    json.dumps(detail or {}, ensure_ascii=False),
+                ),
             )
 
-    def list_activity(self, student_id: str, limit: int = 20) -> list[ActivityEvent]:
-        """Newest first, with the subject name when the event belongs to one."""
+    def _normalized(self, text: str | None) -> str:
+        """The form history search compares in: the retrieval normalization, casefolded."""
+        return normalize_arabic(
+            text or "",
+            fold_hamza=self._fold_hamza,
+            fold_taa_marbuta=self._fold_taa_marbuta,
+        ).casefold()
+
+    def list_activity(
+        self,
+        student_id: str,
+        limit: int = 20,
+        *,
+        q: str | None = None,
+        kind: str | None = None,
+        subject_id: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+    ) -> list[ActivityEvent]:
+        """Newest first, with the subject name when the event belongs to one.
+
+        Every filter is optional and they combine. ``q`` matches the event text
+        after the same Arabic normalization retrieval uses, so a search for
+        "الاسئلة" finds "الأسئلة". ``since`` and ``until`` are UTC instants:
+        ``since <= created_at < until``.
+        """
+        clauses = ["a.student_id = ?"]
+        values: list[object] = [student_id]
+        if kind:
+            clauses.append("a.kind = ?")
+            values.append(kind)
+        if subject_id:
+            clauses.append("a.subject_id = ?")
+            values.append(subject_id)
+        if since:
+            clauses.append("a.created_at >= ?")
+            values.append(since)
+        if until:
+            clauses.append("a.created_at < ?")
+            values.append(until)
+        needle = self._normalized(q).strip() if q else ""
+        if needle:
+            clauses.append("instr(tabsit_norm(a.text), ?) > 0")
+            values.append(needle)
+        values.append(limit)
         with self._connection() as connection:
+            if needle:
+                connection.create_function("tabsit_norm", 1, self._normalized, deterministic=True)
             rows = connection.execute(
-                """
-                SELECT a.id, a.kind, a.text, a.created_at, s.name AS subject
+                f"""
+                SELECT a.id, a.kind, a.text, a.created_at, a.ref_id, a.subject_id,
+                       s.name AS subject
                 FROM activity_events a LEFT JOIN subjects s ON s.id = a.subject_id
-                WHERE a.student_id = ?
+                WHERE {" AND ".join(clauses)}
                 ORDER BY a.created_at DESC, a.rowid DESC
                 LIMIT ?
                 """,
-                (student_id, limit),
+                tuple(values),
             ).fetchall()
         return [
             ActivityEvent(
@@ -557,9 +722,49 @@ class Repository:
                 text=row["text"],
                 at=row["created_at"],
                 subject=row["subject"],
+                ref_id=row["ref_id"],
+                subject_id=row["subject_id"],
             )
             for row in rows
         ]
+
+    def get_activity(self, student_id: str, event_id: str) -> ActivityEvent | None:
+        """One event with what it stored. Another student's id reads as missing."""
+        with self._connection() as connection:
+            row = connection.execute(
+                """
+                SELECT a.id, a.kind, a.text, a.created_at, a.ref_id, a.detail, a.subject_id,
+                       s.name AS subject
+                FROM activity_events a LEFT JOIN subjects s ON s.id = a.subject_id
+                WHERE a.id = ? AND a.student_id = ?
+                """,
+                (event_id, student_id),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            detail = json.loads(row["detail"] or "{}")
+        except ValueError:
+            detail = {}
+        return ActivityEvent(
+            id=row["id"],
+            type=row["kind"],
+            text=row["text"],
+            at=row["created_at"],
+            subject=row["subject"],
+            ref_id=row["ref_id"],
+            detail=detail if isinstance(detail, dict) else {},
+            subject_id=row["subject_id"],
+        )
+
+    def delete_activity(self, student_id: str, event_id: str) -> bool:
+        """Remove one history line. Nothing it points at is touched."""
+        with self._connection() as connection:
+            cursor = connection.execute(
+                "DELETE FROM activity_events WHERE id = ? AND student_id = ?",
+                (event_id, student_id),
+            )
+        return cursor.rowcount > 0
 
     # --- quizzes -----------------------------------------------------------
     def create_quiz(
@@ -587,8 +792,8 @@ class Repository:
                     INSERT INTO quiz_questions
                         (id, student_id, quiz_id, ordinal, question, options, correct_index,
                          explanation, quote, material, page, chunk_id, topic, kind, correct_bool,
-                         accepted, reference, language, rubric)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         accepted, reference, language, rubric, page_kind)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         question_id,
@@ -610,6 +815,7 @@ class Repository:
                         question.reference,
                         question.language,
                         question.rubric,
+                        question.page_kind,
                     ),
                 )
                 stored.append(
@@ -632,6 +838,7 @@ class Repository:
                         reference=question.reference,
                         language=question.language,
                         rubric=question.rubric,
+                        page_kind=question.page_kind,
                     )
                 )
         return Quiz(
@@ -651,7 +858,7 @@ class Repository:
                 """
                 SELECT id, quiz_id, ordinal, question, options, correct_index, explanation,
                        quote, material, page, chunk_id, topic, kind, correct_bool,
-                       accepted, reference, language, rubric
+                       accepted, reference, language, rubric, page_kind
                 FROM quiz_questions WHERE quiz_id = ? ORDER BY ordinal
                 """,
                 (quiz_id,),
@@ -731,6 +938,74 @@ class Repository:
                 attempts=int(row["attempts"]),
                 correct=int(row["correct"]),
                 updated_at=row["updated_at"],
+            )
+            for row in rows
+        ]
+
+    def delete_mastery(self, student_id: str, subject_id: str, topic: str | None = None) -> int:
+        """Forget mastery for one topic, or for every topic of a subject.
+
+        Only the estimate goes: the graded answers stay, because they are the
+        history the progress chart is drawn from, and the learning profile stays,
+        because which explanation worked is a different claim from what is known.
+        """
+        with self._connection() as connection:
+            if topic is None:
+                cursor = connection.execute(
+                    "DELETE FROM mastery WHERE subject_id = ? AND student_id = ?",
+                    (subject_id, student_id),
+                )
+            else:
+                cursor = connection.execute(
+                    "DELETE FROM mastery WHERE subject_id = ? AND topic = ? AND student_id = ?",
+                    (subject_id, topic, student_id),
+                )
+        return cursor.rowcount
+
+    def mastery_history(
+        self,
+        student_id: str,
+        subject_id: str,
+        *,
+        since: str,
+        offset_minutes: int = 0,
+        topic: str | None = None,
+    ) -> list[DailyAnswers]:
+        """What the student answered per day in one subject, oldest day first.
+
+        One query over the graded answers, which are the record: there is no
+        history table to keep in step. ``offset_minutes`` shifts each answer's
+        UTC time into the student's own zone before it is assigned a day.
+        """
+        clauses = ["a.student_id = ?", "q.student_id = ?", "z.subject_id = ?", "a.answered_at >= ?"]
+        values: list[object] = [
+            f"{offset_minutes:+d} minutes",
+            student_id,
+            student_id,
+            subject_id,
+            since,
+        ]
+        if topic:
+            clauses.append("q.topic = ?")
+            values.append(topic)
+        with self._connection() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT date(a.answered_at, ?) AS day,
+                       COUNT(*) AS answered,
+                       COALESCE(SUM(a.correct), 0) AS correct
+                FROM quiz_answers a
+                JOIN quiz_questions q ON q.quiz_id = a.quiz_id AND q.id = a.question_id
+                JOIN quizzes z ON z.id = a.quiz_id
+                WHERE {" AND ".join(clauses)}
+                GROUP BY day
+                ORDER BY day
+                """,
+                tuple(values),
+            ).fetchall()
+        return [
+            DailyAnswers(
+                date=row["day"], answered=int(row["answered"]), correct=int(row["correct"])
             )
             for row in rows
         ]
@@ -828,4 +1103,5 @@ def _to_question(row: sqlite3.Row) -> QuizQuestion:
         reference=row["reference"] if "reference" in row.keys() else "",
         language=row["language"] if "language" in row.keys() else "ar",
         rubric=row["rubric"] if "rubric" in row.keys() else "",
+        page_kind=(row["page_kind"] if "page_kind" in row.keys() else "") or "page",
     )

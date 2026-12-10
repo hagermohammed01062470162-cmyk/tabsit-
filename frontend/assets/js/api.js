@@ -211,9 +211,38 @@ export const api = {
     return subjects.map((s, i) => subjectCard(s, mastery[i] || [], used));
   },
 
-  /** Recent activity feed, newest first. */
-  async getActivity(limit = 8) {
-    return request(`/api/activity?limit=${encodeURIComponent(limit)}`);
+  /** What was answered per day in one subject: [{date, answered, correct, accuracy}]. */
+  async getMasteryHistory(subjectId, days = 90) {
+    return request(`/api/subjects/${encodeURIComponent(subjectId)}/mastery/history?days=${encodeURIComponent(days)}`);
+  },
+
+  /** Forget mastery for one topic, or the whole subject when ``topic`` is null. */
+  async resetMastery(subjectId, topic = null) {
+    return request(`/api/subjects/${encodeURIComponent(subjectId)}/mastery/reset`, {
+      method: "POST",
+      body: JSON.stringify({ topic }),
+    });
+  },
+
+  /** Recent activity feed, newest first, optionally searched and filtered. */
+  async getActivity(limit = 8, { q = "", kind = "", subjectId = "", since = "", until = "" } = {}) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (q) params.set("q", q);
+    if (kind) params.set("kind", kind);
+    if (subjectId) params.set("subject_id", subjectId);
+    if (since) params.set("since", since);
+    if (until) params.set("until", until);
+    return request(`/api/activity?${params.toString()}`);
+  },
+
+  /** One history line with what it showed then. */
+  async getActivityItem(eventId) {
+    return request(`/api/activity/${encodeURIComponent(eventId)}`);
+  },
+
+  /** Remove one history line; the quiz or file behind it stays. */
+  async deleteActivityItem(eventId) {
+    return request(`/api/activity/${encodeURIComponent(eventId)}`, { method: "DELETE" });
   },
 
   /** Change the day the dashboard is showing. Returns the new payload. */
@@ -236,6 +265,11 @@ export const api = {
   },
 
   /** Multipart upload: the browser sets the boundary, so no JSON header here. */
+  /** Liveness and the public limits, such as the per-file upload cap. */
+  async health() {
+    return request("/health");
+  },
+
   async uploadMaterial(subjectId, file, vision) {
     const body = new FormData();
     body.append("file", file);
@@ -244,6 +278,25 @@ export const api = {
     const res = await fetch(`${API_BASE}${path}`, { method: "POST", body });
     if (!res.ok) throw await httpError(res, path, { method: "POST" });
     return res.json();
+  },
+
+  /** A zip, or several files, in one request: {created: [...], skipped: [...]}. */
+  async uploadBatch(subjectId, files, vision) {
+    const body = new FormData();
+    for (const file of files) body.append("files", file);
+    if (vision) body.append("vision", vision);
+    const path = `/api/subjects/${encodeURIComponent(subjectId)}/materials/batch`;
+    const res = await fetch(`${API_BASE}${path}`, { method: "POST", body });
+    if (!res.ok) throw await httpError(res, path, { method: "POST" });
+    return res.json();
+  },
+
+  /** Fetch a public page into the subject. Local addresses are refused by the API. */
+  async importUrl(subjectId, url) {
+    return request(`/api/subjects/${encodeURIComponent(subjectId)}/materials/url`, {
+      method: "POST",
+      body: JSON.stringify({ url }),
+    });
   },
 
   async deleteMaterial(materialId) {
@@ -259,6 +312,11 @@ export const api = {
     });
   },
 
+  /** The same question in every subject: one answer or refusal per subject. */
+  async askAll(question) {
+    return request("/api/ask/all", { method: "POST", body: JSON.stringify({ question }) });
+  },
+
   /**
    * The explicit outside-your-material answer. A different endpoint on purpose:
    * the response has sources, not pages, and must never be read as grounded.
@@ -272,10 +330,14 @@ export const api = {
 
   /* -------------------------------------------------------------- quiz --- */
 
-  async createQuiz(subjectId, count) {
+  /** ``focus`` is one part of a topic: every question is about it. */
+  async createQuiz(subjectId, count, focus) {
+    const body = {};
+    if (count) body.count = count;
+    if (focus) body.focus = focus;
     return request(`/api/subjects/${encodeURIComponent(subjectId)}/quiz`, {
       method: "POST",
-      body: JSON.stringify(count ? { count } : {}),
+      body: JSON.stringify(body),
     });
   },
 
@@ -315,6 +377,22 @@ export const api = {
     return request("/api/planner/approve", {
       method: "POST",
       body: JSON.stringify(proposalId ? { proposal_id: proposalId } : {}),
+    });
+  },
+
+  /** Keep one item of a time conflict; the other is left out of the rebuilt proposal. */
+  async resolvePlanConflict(proposalId, conflictId, keepItemId) {
+    return request("/api/planner/resolve", {
+      method: "POST",
+      body: JSON.stringify({ proposal_id: proposalId, conflict_id: conflictId, keep_item_id: keepItemId }),
+    });
+  },
+
+  /** Move one approved session. A refusal carries the Arabic reason. */
+  async movePlannerSession(sessionId, start) {
+    return request("/api/planner/sessions/move", {
+      method: "POST",
+      body: JSON.stringify({ session_id: sessionId, start }),
     });
   },
 
@@ -366,11 +444,11 @@ export const api = {
   /* ------------------------------------------------------------- tutor --- */
 
   /** An explanation from this subject's pages, with its strategy and sources. */
-  async agentChat(subjectId, message, history = []) {
-    return request("/api/agent/chat", {
-      method: "POST",
-      body: JSON.stringify({ subject_id: subjectId, message, history }),
-    });
+  /** One tutor turn. ``strategyId`` asks for a particular way of explaining. */
+  async agentChat(subjectId, message, history = [], strategyId = null) {
+    const body = { subject_id: subjectId, message, history };
+    if (strategyId) body.strategy_id = strategyId;
+    return request("/api/agent/chat", { method: "POST", body: JSON.stringify(body) });
   },
 };
 
@@ -491,4 +569,13 @@ export const settingsApi = {
   update: (body) => request("/api/settings", { method: "PATCH", body: JSON.stringify(body) }),
   deleteAll: (confirm) =>
     request("/api/settings/data", { method: "DELETE", body: JSON.stringify({ confirm }) }),
+  changePassword: (currentPassword, newPassword) =>
+    request("/api/auth/password", {
+      method: "POST",
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    }),
+  changeEmail: (password, email) =>
+    request("/api/auth/email", { method: "POST", body: JSON.stringify({ password, email }) }),
+  deleteAccount: (password, confirm) =>
+    request("/api/auth/account", { method: "DELETE", body: JSON.stringify({ password, confirm }) }),
 };

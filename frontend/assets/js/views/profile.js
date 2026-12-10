@@ -8,6 +8,7 @@
  */
 
 import api from "../api.js";
+import { progressChart } from "../chart.js";
 import { esc, relativeTime } from "../datetime.js";
 
 const $ = (id) => document.getElementById(id);
@@ -16,23 +17,76 @@ const REVIEW_LINE = 0.55;
 
 let ctx = null;
 let wired = false;
+// The per-subject daily points, read once per visit and redrawn on selection.
+let histories = [];
 
 export function initProfile(context) {
   if (wired) return;
   wired = true;
   ctx = context;
+  $("profileBody").addEventListener("click", onReset);
+  $("profileBody").addEventListener("change", (event) => {
+    if (event.target.id === "progressSubject") drawChart(event.target.value);
+  });
+}
+
+/** The chart for every subject, or for the one picked; the sentence when empty. */
+function drawChart(choice = "") {
+  const box = $("progressChart");
+  if (!box) return;
+  const shown = histories.filter((item) => item.points.length && (!choice || item.id === choice));
+  box.innerHTML = shown.length
+    ? progressChart(shown)
+    : `<p class="mats__empty" dir="rtl">مفيش إجابات لسه. خد اختبار قصير والشكل ده هيتكوّن.</p>`;
+}
+
+function chartCard(subjects) {
+  return `
+    <section class="card">
+      <div class="card__head">
+        <h3 class="card__title">${icon("chart")}Progress over time</h3>
+        <select id="progressSubject" aria-label="Subject shown in the chart">
+          <option value="" dir="rtl">كل المواد</option>
+          ${subjects.map((s) => `<option value="${esc(s.id)}" dir="auto">${esc(s.name)}</option>`).join("")}
+        </select>
+      </div>
+      <p class="tagline">Share of answers that were right, per day, over the last 90 days.</p>
+      <div id="progressChart"></div>
+    </section>`;
+}
+
+/** صفّر asks once in place (متأكد؟), then forgets the topic or the subject. */
+async function onReset(event) {
+  const button = event.target.closest("[data-reset-subject]");
+  if (!button) return;
+  if (!button.dataset.armed) {
+    button.dataset.armed = "1";
+    button.textContent = "متأكد؟";
+    return;
+  }
+  button.disabled = true;
+  const topic = button.dataset.resetTopic || null;
+  try {
+    await api.resetMastery(button.dataset.resetSubject, topic);
+    await openProfile();
+    ctx.refreshDashboard();
+  } catch (error) {
+    button.disabled = false;
+    ctx.toast(error.message || "مقدرتش أصفّر الإتقان دلوقتي.");
+  }
 }
 
 function stat(label, value) {
   return `<li class="stat"><span class="stat__label">${esc(label)}</span><b class="stat__num">${esc(value)}</b></li>`;
 }
 
-function masteryRows(rows) {
+function masteryRows(rows, subjectId) {
   return `<ul class="mlist">${rows.map((row) => `
-    <li class="mrow">
+    <li class="mrow mrow--reset">
       <span class="mrow__name" dir="auto">${esc(row.topic)}</span>
       <span class="mbar"><span class="mfill" style="--fill:${row.value.toFixed(3)}"></span></span>
       <b class="mrow__val">${Math.round(row.value * 100)}%</b>
+      <button class="btn btn--soft btn--small" type="button" data-reset-subject="${esc(subjectId)}" data-reset-topic="${esc(row.topic)}">صفّر</button>
     </li>`).join("")}</ul>`;
 }
 
@@ -47,11 +101,51 @@ function subjectBlock(subject, rows) {
         <span class="tagline">${mean === null
           ? "no quiz yet"
           : `${rows.length} topic${rows.length === 1 ? "" : "s"} · ${mean}% mean`}</span>
+        ${rows.length
+          ? `<button class="btn btn--soft btn--small" type="button" data-reset-subject="${esc(subject.id)}">صفّر الإتقان</button>`
+          : ""}
       </div>
       ${rows.length
-        ? masteryRows(rows)
+        ? masteryRows(rows, subject.id)
         : `<p class="mats__empty">No quiz in this subject yet. Take one and its topics appear here.</p>`}
     </div>`;
+}
+
+/** Which explanation actually worked, per subject: accuracy per strategy. */
+function strategyCard(data) {
+  if (!data || !data.subjects || !data.subjects.length) return "";
+  const blocks = data.subjects.map((subject) => {
+    const measured = subject.strategies.filter((s) => s.attempts > 0);
+    if (!measured.length) return "";
+    const rows = measured.map((s) => `
+      <li class="mrow">
+        <span class="mrow__name" dir="auto">${esc(s.name || s.strategy_id)}${
+          s.scope === "account" ? `<span class="tagline"> · all subjects</span>` : ""
+        }</span>
+        <span class="mbar"><span class="mfill" style="--fill:${s.accuracy.toFixed(3)}"></span></span>
+        <b class="mrow__val">${Math.round(s.accuracy * 100)}%</b>
+      </li>`).join("");
+    const chosen = subject.chosen
+      ? `<p class="tagline" style="margin-top:14px">Next explanation: <b dir="auto">${esc(subject.chosen.name)}</b> - ${esc(subject.chosen.reason)}</p>`
+      : "";
+    return `
+      <div class="pblock">
+        <div class="pblock__head">
+          <bdi class="pblock__name">${esc(subject.name)}</bdi>
+        </div>
+        <ul class="mlist">${rows}</ul>
+        ${chosen}
+      </div>`;
+  }).join("");
+  if (!blocks) return "";
+  return `
+    <section class="card">
+      <div class="card__head">
+        <h3 class="card__title">${icon("sparkles")}Which explanation works</h3>
+        <span class="tagline">accuracy per strategy, per subject</span>
+      </div>
+      ${blocks}
+    </section>`;
 }
 
 export async function openProfile() {
@@ -69,9 +163,11 @@ export async function openProfile() {
     return;
   }
 
-  const masteryLists = await Promise.all(
-    subjects.map((s) => api.getMastery(s.id).catch(() => [])),
-  );
+  const [masteryLists, historyLists] = await Promise.all([
+    Promise.all(subjects.map((s) => api.getMastery(s.id).catch(() => []))),
+    Promise.all(subjects.map((s) => api.getMasteryHistory(s.id).catch(() => ({ points: [] })))),
+  ]);
+  histories = subjects.map((s, i) => ({ id: s.id, name: s.name, points: historyLists[i].points || [] }));
 
   // A mastery row carries its value as `value`; the screen talks about
   // `mastery` everywhere, so it is named once here.
@@ -92,7 +188,7 @@ export async function openProfile() {
   }
 
   if (!topics.length) {
-    body.innerHTML = `
+    body.innerHTML = `${subjects.length ? chartCard(subjects) : ""}
       <section class="card">
         <div class="empty">
           ${icon("chart")}
@@ -109,6 +205,7 @@ export async function openProfile() {
       if (subjects.length) ctx.quizFor(null);
       else ctx.showSubjects();
     });
+    drawChart();
     return;
   }
 
@@ -119,7 +216,7 @@ export async function openProfile() {
     .sort((a, b) => a.mastery - b.mastery)
     .slice(0, 6);
 
-  body.innerHTML = `
+  body.innerHTML = `${chartCard(subjects)}
     <div class="grid grid--2">
       <section class="card">
         <div class="card__head">
@@ -162,4 +259,14 @@ export async function openProfile() {
   if (review.length) {
     $("profileReview").addEventListener("click", () => ctx.quizFor(review[0].subjectId));
   }
+
+  // Which explanation works: read it, then drop the card in above the mastery list.
+  // A failure here must not blank the page, so it is its own read with its own catch.
+  api.getStrategyComparison().then((comparison) => {
+    const html = strategyCard(comparison);
+    const mastery = body.querySelector(".pblock")?.closest("section.card");
+    if (html && mastery) mastery.insertAdjacentHTML("beforebegin", html);
+  }).catch(() => {});
+
+  drawChart();
 }

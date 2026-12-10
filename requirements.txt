@@ -7,9 +7,18 @@ python-multipart==0.0.32
 pypdf==7.3.0
 numpy==2.2.6
 httpx==0.29.0
-sentence-transformers==6.3.0
+# sentence-transformers==6.3.0  (offline mode: skipped, use TABSIT_EMBEDDER=hash)
 # Page rasters and image uploads (JPEG re-encode before the vision model).
 pillow==12.3.0
 # IANA time zone data. Windows ships none of its own, and zoneinfo needs this
 # package for ZoneInfo("Africa/Cairo"); without it the app cannot start there.
 tzdata==2026.6
+# Documents other than PDF: Word, PowerPoint and Excel. Each is imported only
+# when such a file is uploaded, so startup does not pay for them.
+python-docx==1.2.0
+python-pptx==1.0.2
+openpyxl==3.1.5
+# iPhone camera photos (HEIC/HEIF). Without it, HEIC is refused with a message.
+pillow-heif==1.8.1
+# Draws a PDF page whose diagram is vector paths, so the vision pass can read it.
+pypdfium2==5.15.2

@@ -47,9 +47,11 @@ from app.core.teaching import (
     get_strategy,
     guidance_prompt,
     has_structure,
+    next_strategy,
     plan_strategies,
     prefixed_plan,
     procedure_prompt,
+    requested_plan,
     structure_prompt,
 )
 
@@ -78,6 +80,11 @@ EXPLAIN_MAX_TOKENS = 500
 RETRIEVAL_TOP_K = 4
 #: How many times the agent asks the model to correct an invalid call.
 MAX_REASKS = 2
+#: How many parts a topic may be broken into, and how long one part's title is.
+MIN_PARTS = 2
+MAX_PARTS = 5
+PART_TITLE_CHARS = 120
+
 #: History the model sees: the last few student turns, without bulky old drafts.
 HISTORY_TURNS = 8
 HISTORY_CHARS = 2000
@@ -151,14 +158,24 @@ class TeachingAgent:
 
     # --- the one entry point ----------------------------------------------
     def respond(
-        self, *, message: str, history: Sequence[dict[str, str]] | None = None
+        self,
+        *,
+        message: str,
+        history: Sequence[dict[str, str]] | None = None,
+        strategy_id: str | None = None,
     ) -> AgentAnswer:
-        """Answer one student message, with the sources it is built on."""
+        """Answer one student message, with the sources it is built on.
+
+        ``strategy_id`` is a strategy the student asked for ("explain it another
+        way"). It replaces the selector for this answer, and its reason says it
+        was requested, never that it was chosen.
+        """
         text = (message or "").strip()
         language = detect_language(text)
         sources: dict[str, AgentSource] = {}
         executed: list[str] = []
-        plan: StrategyPlan | None = None
+        requested = requested_plan(strategy_id) if strategy_id else None
+        plan: StrategyPlan | None = requested
         reasks = 0
 
         messages = self._opening_messages(text, history, language)
@@ -172,7 +189,7 @@ class TeachingAgent:
                 for record in self._search(text, RETRIEVAL_TOP_K):
                     sources[record.source_id] = record
                 executed.extend([SEARCH_TOOL, STRATEGY_TOOL])
-                plan = self._plan_for(text, sources)
+                plan = requested or self._plan_for(text, sources)
             for _ in range(0 if one_call else self._max_rounds):
                 turn = self._llm.complete(messages, tools=TOOL_SCHEMAS)
                 if not turn.tool_calls:
@@ -192,7 +209,7 @@ class TeachingAgent:
                     result = self._execute(call.name, call.arguments, sources)
                     executed.append(call.name)
                     if call.name == STRATEGY_TOOL and result.get("ok"):
-                        plan = self._plan_from(result)
+                        plan = requested or self._plan_from(result)
                         if self._record_exposure is not None:
                             self._record_exposure(result["topic"], plan.primary.id)
                     messages.append(self._tool_message(call.id, call.name, result))
@@ -242,7 +259,7 @@ class TeachingAgent:
                 has_table=any(has_pipe_table(record.quote) for record in sources.values()),
             )
 
-        answer, cited, structure_missing, invented, topic = self._explain(
+        answer, cited, structure_missing, invented, topic, raw_parts = self._explain(
             question=text,
             language=language,
             plan=plan,
@@ -253,7 +270,10 @@ class TeachingAgent:
             # The exposure belongs to the topic the answer names, so a later
             # graded answer on that topic is credited to this strategy.
             self._record_exposure(topic or text[:200], primary.id)
+        parts = self._plan_parts(raw_parts, list(sources.values())) if cited else []
         return AgentAnswer(
+            parts=parts,
+            alternative_strategy_id=next_strategy(primary.id).id,
             answer=answer,
             sources=cited,
             strategy_id=primary.id,
@@ -270,6 +290,41 @@ class TeachingAgent:
             tool_calls=executed,
             reasks=reasks,
         )
+
+    def _plan_parts(
+        self, raw_parts: list[dict[str, str]], sources: Sequence[AgentSource]
+    ) -> list[dict[str, str]]:
+        """A strategy for each part, chosen by the same selector as a whole topic.
+
+        The inputs are the ones :meth:`_plan_for` uses for a message, so pressing
+        "explain this part" on a part gets exactly the strategy shown next to it.
+        Each part is recorded as an exposure under its own title, so a quiz on that
+        part credits the strategy that explained it.
+        """
+        if not raw_parts:
+            return []
+        profile = self._profile() if self._profile else {}
+        has_table = any(has_pipe_table(record.quote) for record in sources)
+        planned: list[dict[str, str]] = []
+        for part in raw_parts:
+            plan = plan_strategies(
+                topic_type=classify_topic(part["title"]),
+                misconceptions=bool(profile.get("misconceptions")),
+                performance=profile.get("strategies"),
+                has_table=has_table,
+            )
+            if self._record_exposure is not None:
+                self._record_exposure(part["title"], plan.primary.id)
+            planned.append(
+                {
+                    "title": part["title"],
+                    "one_line": part["one_line"],
+                    "strategy_id": plan.primary.id,
+                    "strategy_name": plan.primary.name,
+                    "reason": plan.reason,
+                }
+            )
+        return planned
 
     def _plan_for(self, text: str, sources: dict[str, AgentSource]) -> StrategyPlan:
         """The plan for one message, chosen without asking the model.
@@ -446,7 +501,7 @@ class TeachingAgent:
         language: str,
         plan: StrategyPlan,
         sources: list[AgentSource],
-    ) -> tuple[str, list[AgentSource], bool, list[str], str]:
+    ) -> tuple[str, list[AgentSource], bool, list[str], str, list[dict[str, str]]]:
         """One grounded answer, following the plan's steps and its required shape.
 
         The third value says whether a strategy that promised a structure ended
@@ -454,10 +509,11 @@ class TeachingAgent:
         answer that appear in none of the passages. The interface tells the
         student both, instead of pretending the diagram arrived or letting an
         invented number pass as the material's. The fifth value is the topic the
-        answer names, so the exposure is credited to a real topic.
+        answer names, so the exposure is credited to a real topic. The sixth is the
+        parts the topic breaks into, as the model named them (empty when none).
         """
         if not sources:
-            return self._nothing_found(language), [], False, [], ""
+            return self._nothing_found(language), [], False, [], "", []
 
         primary = plan.primary
         system_prompt = (
@@ -469,8 +525,11 @@ class TeachingAgent:
             + procedure_prompt(primary)
             + _section(sequence_prompt(plan))
             + _section(structure_prompt(primary))
-            + "\n\nAnswer shape: JSON with keys found (boolean), answer (string) and citations "
-            "(a list of {chunk_id, quote}). The quote must be copied exactly from the passage text."
+            + "\n\nAnswer shape: JSON with keys found (boolean), answer (string), citations "
+            "(a list of {chunk_id, quote}) and parts (a list of 2 to 5 {title, one_line} naming "
+            "the parts this topic actually breaks into, in the order the passages give them, "
+            "written in the student's language; an empty list when it has no parts). The quote "
+            "must be copied exactly from the passage text."
         )
         user_prompt = (
             "Question: "
@@ -496,12 +555,12 @@ class TeachingAgent:
             passages=[self._as_passage(record) for record in sources],
             max_tokens=EXPLAIN_MAX_TOKENS,
         )
-        answer, cited = self._read_answer(payload, language, sources)
+        answer, cited, parts = self._read_answer(payload, language, sources)
         topic = str(payload.get("topic") or "").strip() if isinstance(payload, dict) else ""
 
         problems = self._answer_problems(answer, primary, sources)
         if not problems:
-            return answer, cited, False, [], topic
+            return answer, cited, False, [], topic, parts
 
         # The answer kept neither the shape nor the numbers it was given. Ask
         # once more, with both spelled out and the draft in hand, then report
@@ -521,9 +580,9 @@ class TeachingAgent:
             passages=[self._as_passage(record) for record in sources],
             max_tokens=EXPLAIN_MAX_TOKENS,
         )
-        retry_answer, retry_cited = self._read_answer(retry, language, sources)
+        retry_answer, retry_cited, retry_parts = self._read_answer(retry, language, sources)
         if retry_cited and not self._answer_problems(retry_answer, primary, sources):
-            return retry_answer, retry_cited, False, [], topic
+            return retry_answer, retry_cited, False, [], topic, retry_parts or parts
 
         return (
             answer,
@@ -535,6 +594,7 @@ class TeachingAgent:
                 also_allowed=[str(record.page) for record in sources],
             ),
             topic,
+            parts,
         )
 
     def _answer_problems(
@@ -559,10 +619,14 @@ class TeachingAgent:
 
     def _read_answer(
         self, payload: Any, language: str, sources: Sequence[AgentSource]
-    ) -> tuple[str, list[AgentSource]]:
-        """The answer and the citations that survived verification."""
+    ) -> tuple[str, list[AgentSource], list[dict[str, str]]]:
+        """The answer, the citations that survived verification, and its parts.
+
+        ``parts`` is optional in the contract: an answer without it, or with a
+        malformed one, has no parts and the screen behaves as before.
+        """
         if not isinstance(payload, dict) or not payload.get("found"):
-            return self._nothing_found(language), []
+            return self._nothing_found(language), [], []
         answer = str(payload.get("answer") or "").strip()
         cited: list[AgentSource] = []
         for citation in payload.get("citations") or []:
@@ -579,8 +643,30 @@ class TeachingAgent:
                     else "I could not find a quote in your material that supports that answer, so I will not invent one."
                 ),
                 [],
+                [],
             )
-        return answer, cited
+        return answer, cited, self._read_parts(payload.get("parts"))
+
+    @staticmethod
+    def _read_parts(raw: Any) -> list[dict[str, str]]:
+        """2 to 5 parts with a title each, in the given order, duplicates dropped."""
+        if not isinstance(raw, list):
+            return []
+        parts: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            title = " ".join(str(item.get("title") or "").split())[:PART_TITLE_CHARS]
+            if not title or title.casefold() in seen:
+                continue
+            seen.add(title.casefold())
+            parts.append(
+                {"title": title, "one_line": " ".join(str(item.get("one_line") or "").split())}
+            )
+        if len(parts) < MIN_PARTS:
+            return []
+        return parts[:MAX_PARTS]
 
     @staticmethod
     def _nothing_found(language: str) -> str:
@@ -632,5 +718,6 @@ class TeachingAgent:
                 quote=quote,
                 score=record.score,
                 text_quality=record.text_quality,
+                page_kind=record.page_kind,
             )
         return None

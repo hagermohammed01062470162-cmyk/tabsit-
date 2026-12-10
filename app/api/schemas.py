@@ -18,6 +18,8 @@ class HealthResponse(BaseModel):
     embedder: str
     #: {"enabled": bool, "provider": "brave"|"tavily", "configured": bool}
     external_search: dict[str, object] = Field(default_factory=dict)
+    #: The per-file upload cap, so the page can refuse a file before sending it.
+    max_upload_mb: int = 50
 
 
 class SubjectCreate(BaseModel):
@@ -46,6 +48,35 @@ class MaterialResponse(BaseModel):
     vision_pages: int = 0
     #: Pages where the model call failed; they kept their plain text.
     vision_failed: int = 0
+    #: What a citation calls one unit of this file: page (pdf, image), slide
+    #: (pptx), sheet (xlsx), table (csv) or file (md, txt, docx).
+    page_kind: str = "page"
+
+
+class BatchCreatedView(BaseModel):
+    """One file from a batch that became a material."""
+
+    filename: str
+    material: MaterialResponse
+
+
+class BatchSkippedView(BaseModel):
+    """One file from a batch that did not, and why."""
+
+    filename: str
+    #: unsupported, unreadable, needs_model, empty or unsafe_path.
+    reason: str
+    #: The Arabic sentence the student reads for it, when there is one.
+    detail: str | None = None
+
+
+class BatchUploadResponse(BaseModel):
+    created: list[BatchCreatedView] = Field(default_factory=list)
+    skipped: list[BatchSkippedView] = Field(default_factory=list)
+
+
+class UrlImportRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=2048, examples=["https://example.com/lecture-3"])
 
 
 class AskRequest(BaseModel):
@@ -62,6 +93,9 @@ class CitationResponse(BaseModel):
     score: float
     #: ok, repaired or suspect. Anything but ok is worth saying next to the quote.
     text_quality: str = "ok"
+    #: page, slide, sheet, table or file. ``page`` is a real number for the first
+    #: three; for table and file the interface shows the file name alone.
+    page_kind: str = "page"
 
 
 class AnswerNotice(BaseModel):
@@ -89,6 +123,36 @@ class AskResponse(BaseModel):
     notice: AnswerNotice | None = None
     #: Whether outside search is configured, so the button is only offered when it works.
     external_available: bool = False
+    #: The subject the answer came from, so a screenshot of it says which one.
+    subject_name: str = ""
+
+
+class AskAllRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000, examples=["ما هو التطبيع؟"])
+
+
+class AskAllAnswer(BaseModel):
+    """One subject's answer to a question asked across every subject."""
+
+    subject_id: str
+    subject_name: str
+    found: bool
+    #: The answer, or this subject's refusal when the material does not hold it.
+    answer: str
+    citations: list[CitationResponse] = Field(default_factory=list)
+    notice: AnswerNotice | None = None
+
+
+class AskAllResponse(BaseModel):
+    question: str
+    #: One entry per subject searched, in the student's subject order.
+    answers: list[AskAllAnswer] = Field(default_factory=list)
+    #: False only when every subject refused.
+    found_any: bool
+    #: Offered only when nothing was found and outside search is configured.
+    external_available: bool = False
+    #: Subjects past the first 12, which were not searched.
+    omitted_subjects: list[str] = Field(default_factory=list)
 
 
 class ErrorResponse(BaseModel):
@@ -109,6 +173,9 @@ class QuizGenerateRequest(BaseModel):
     material_id: str | None = Field(default=None, examples=[None])
     # Any of mcq, true_false, fill_blank, short_answer. Omit for the default mix.
     types: list[str] | None = Field(default=None, examples=[["mcq", "fill_blank", "short_answer"]])
+    #: One part of a topic. Every question is written about it and carries it as
+    #: its topic, so answering moves mastery for that part.
+    focus: str | None = Field(default=None, max_length=200, examples=[None])
 
 
 class QuizQuestionView(BaseModel):
@@ -124,6 +191,7 @@ class QuizQuestionView(BaseModel):
     page: int
     chunk_id: str
     language: str = Field(default="ar", examples=["ar"])
+    page_kind: str = "page"
 
 
 class QuizView(BaseModel):
@@ -172,6 +240,7 @@ class QuizAnswerResponse(BaseModel):
     topic: str
     score: QuizScoreView
     mastery: MasteryDeltaView
+    page_kind: str = "page"
 
 
 class MasteryView(BaseModel):
@@ -190,6 +259,38 @@ class ActivityView(BaseModel):
     at: str
     subject: str | None = None
     action: str | None = None
+    subject_id: str | None = None
+
+
+class ActivityDetailView(ActivityView):
+    """One history line opened: what it showed then.
+
+    A question: ``answer``, ``found`` and ``citations`` [{material, page, quote,
+    page_kind}] as they were shown; a question asked in every subject carries
+    ``answers``, one per subject. A quiz: ``quiz_id``, ``quiz_exists``,
+    ``question_count``, ``answered``, ``correct`` and ``topics``, read now.
+    """
+
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class MasteryHistoryPoint(BaseModel):
+    #: The day, in the student's own time zone.
+    date: str
+    answered: int
+    correct: int
+    accuracy: float
+
+
+class MasteryHistoryResponse(BaseModel):
+    subject_id: str
+    #: Oldest day first; days with no answers are absent.
+    points: list[MasteryHistoryPoint] = Field(default_factory=list)
+
+
+class MasteryResetRequest(BaseModel):
+    #: One topic, or null for every topic of the subject.
+    topic: str | None = Field(default=None, max_length=200, examples=[None])
 
 
 class ExternalAskRequest(BaseModel):
@@ -239,6 +340,9 @@ class AgentChatRequest(BaseModel):
     subject_id: str = Field(min_length=1, max_length=64, examples=["3f9c1a2b"])
     message: str = Field(min_length=1, max_length=4000, examples=["اشرحلي الـ backpropagation"])
     history: list[AgentMessage] = Field(default_factory=list, max_length=20)
+    #: A strategy the student asked for ("explain it another way"). Unknown ids
+    #: are a 400. Omit it and the selector chooses, as before.
+    strategy_id: str | None = Field(default=None, max_length=64, examples=[None])
 
 
 class AgentSourceView(BaseModel):
@@ -249,6 +353,8 @@ class AgentSourceView(BaseModel):
     page: int
     #: ok, repaired or suspect: what extraction made of this passage's page.
     text_quality: str = "ok"
+    #: page, slide, sheet, table or file: how the interface names ``page``.
+    page_kind: str = "page"
     #: Character range inside that page's text.
     start: int
     end: int
@@ -262,6 +368,16 @@ class StrategyStepView(BaseModel):
     name: str
     #: comprehension, retention, application, diagnosis or representation.
     family: str
+    reason: str
+
+
+class AgentPartView(BaseModel):
+    """One part of the topic, and the strategy chosen to explain it."""
+
+    title: str
+    one_line: str = ""
+    strategy_id: str
+    strategy_name: str
     reason: str
 
 
@@ -285,6 +401,11 @@ class AgentAnswerView(BaseModel):
     unsourced_numbers: list[str] = Field(default_factory=list)
     steps: list[str] = Field(default_factory=list)
     language: str = "ar"
+    #: The parts the topic breaks into, each with its own strategy. Empty when
+    #: the answer named none.
+    parts: list[AgentPartView] = Field(default_factory=list)
+    #: What "explain it another way" would use next.
+    alternative_strategy_id: str | None = None
 
 
 class SignUpRequest(BaseModel):
@@ -314,6 +435,24 @@ class SignInRequest(BaseModel):
     password: str = Field(
         min_length=1, max_length=MAX_PASSWORD_LENGTH, examples=["lecture-notes-2026"]
     )
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    #: At least 8 characters, checked with the same Arabic sentence sign-up uses.
+    new_password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+
+
+class EmailChangeRequest(BaseModel):
+    #: The password, because a stolen session alone must not move the account.
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL_PATTERN)
+
+
+class AccountDeleteRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)
+    #: Typed by hand: «احذف حسابي».
+    confirm: str = Field(max_length=100)
 
 
 class SessionView(BaseModel):
@@ -390,12 +529,69 @@ class PlannerUnscheduledView(BaseModel):
     priority: str
 
 
+class PlannerTrimmedView(BaseModel):
+    """Minutes left over after an item's sessions, too few for a session of
+    their own (under the 15-minute minimum). The item counts as planned."""
+
+    item_id: str
+    title: str
+    minutes: int
+    #: The sentence the screen shows for it, with the noun agreeing with the count.
+    message: str = ""
+
+
+class PlannerWindowView(BaseModel):
+    start: str
+    end: str
+
+
+class PlannerLosingItemView(BaseModel):
+    id: str
+    title: str
+    remaining_minutes: int
+    deadline: str
+
+
+class PlannerWinningItemView(BaseModel):
+    id: str
+    title: str
+    #: Minutes of its sessions inside the contested window.
+    minutes: int
+    #: The whole work it needed, and when it is due.
+    remaining_minutes: int = 0
+    deadline: str = ""
+
+
+class PlannerConflictView(BaseModel):
+    """Two items wanted the same hours; the first placed took them."""
+
+    id: str = Field(examples=["c1"])
+    window: PlannerWindowView
+    losing_item: PlannerLosingItemView
+    winning_items: list[PlannerWinningItemView] = Field(default_factory=list)
+    #: priority, deadline, weak_topic or exam_fixed.
+    reason: Literal["priority", "deadline", "weak_topic", "exam_fixed"]
+    #: The reason as one sentence for the screen.
+    message: str = ""
+
+
+class PlannerDeferredView(BaseModel):
+    """Left out of this proposal by the student's choice. The task is unchanged."""
+
+    item_id: str
+    title: str
+    remaining_minutes: int
+
+
 class PlannerProposalView(BaseModel):
     id: str
     created_at: str
     feasible: bool
     sessions: list[PlannerSessionView] = Field(default_factory=list)
     unscheduled: list[PlannerUnscheduledView] = Field(default_factory=list)
+    trimmed: list[PlannerTrimmedView] = Field(default_factory=list)
+    conflicts: list[PlannerConflictView] = Field(default_factory=list)
+    deferred: list[PlannerDeferredView] = Field(default_factory=list)
 
 
 class PlannerStateView(BaseModel):
@@ -437,6 +633,19 @@ class PlannerProposeRequest(BaseModel):
 class PlannerApproveRequest(BaseModel):
     #: Omit to approve the one pending proposal.
     proposal_id: str | None = Field(default=None, examples=[None])
+
+
+class PlannerResolveRequest(BaseModel):
+    proposal_id: str = Field(min_length=1)
+    conflict_id: str = Field(min_length=1, examples=["c1"])
+    #: The item that keeps its time; the other side of the conflict is deferred.
+    keep_item_id: str = Field(min_length=1)
+
+
+class PlannerMoveRequest(BaseModel):
+    session_id: str = Field(min_length=1)
+    #: The new start, in the planner's own zone when no offset is given.
+    start: str = Field(min_length=10, max_length=40, examples=["2026-12-11T19:00"])
 
 
 class PlannerRejectRequest(BaseModel):

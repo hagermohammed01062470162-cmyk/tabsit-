@@ -10,6 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from app.core.embeddings import Embedder
 from app.core.errors import SubjectNotFoundError
@@ -19,7 +20,9 @@ from app.core.retrieval import Retriever
 from app.services.agent import TeachingAgent
 from app.services.auth import AuthService
 from app.services.external import ExternalAnswerService
+from app.services.extract import DocumentKind, extract_document
 from app.services.ingest import (
+    process_document,
     process_image,
     process_pdf,
     remove_files,
@@ -55,6 +58,10 @@ class AppContext:
     profiles: LearningProfileStore
     search: SearchProvider | None = None
     index_cache: IndexCache = field(default_factory=IndexCache)
+    #: The link importer's network seams. None means the real network and the
+    #: system resolver; the tests put a mock transport and a fixed resolver here.
+    url_transport: Any = None
+    url_resolver: Any = None
 
     def __post_init__(self) -> None:
         self._retriever = Retriever(self.embedder, self.settings)
@@ -128,6 +135,7 @@ class AppContext:
                     quote=passage.text,
                     score=passage.score,
                     text_quality=passage.text_quality,
+                    page_kind=passage.page_kind,
                 )
             )
         return records
@@ -148,7 +156,9 @@ class AppContext:
                     {"topic": row.topic, "mastery": row.value, "attempts": row.attempts}
                     for row in mastery
                 ],
-                "strategies": self.profiles.strategy_performance(student_id),
+                "strategies": self.profiles.performance_for(
+                    student_id=student_id, subject_id=subject_id
+                ),
                 "misconceptions": [
                     row.topic for row in mastery if row.attempts >= 2 and row.value < 0.5
                 ],
@@ -160,6 +170,7 @@ class AppContext:
                 subject_id=subject_id,
                 count=count,
                 types=list(kinds) or None,
+                focus=topic,
             )
             return {
                 "quiz_id": generated.id,
@@ -172,7 +183,10 @@ class AppContext:
 
         def record_exposure(topic: str, strategy_id: str) -> None:
             self.profiles.record_exposure(
-                student_id=student_id, topic=topic, strategy_id=strategy_id
+                student_id=student_id,
+                subject_id=subject_id,
+                topic=topic,
+                strategy_id=strategy_id,
             )
 
         return TeachingAgent(
@@ -277,6 +291,98 @@ class AppContext:
         self.invalidate(subject_id)
         return material
 
+    def ingest_document(
+        self,
+        *,
+        student_id: str,
+        subject_id: str,
+        filename: str,
+        content: bytes,
+        kind: str,
+        page_kind: str,
+        suffix: str,
+        vision_mode: str | None = None,
+        charset: str | None = None,
+    ) -> Material:
+        """Store, extract, chunk, embed and register md, txt, csv, xlsx, docx,
+        pptx or a fetched web page. A slide that is a picture is transcribed."""
+        if self.repository.get_subject(student_id, subject_id) is None:
+            raise SubjectNotFoundError()
+        mode = vision_mode or self.settings.vision_mode
+        vision = self._vision_client()
+        material_id = uuid.uuid4().hex
+        stored_path = store_file(self.data_dir, material_id, content, suffix)
+        try:
+            extracted = extract_document(
+                self.data_dir / stored_path,
+                kind,
+                want_images=mode != "off" and vision is not None,
+                image_max_side=self.settings.vision_max_image_side,
+                image_quality=self.settings.vision_jpeg_quality,
+                charset=charset,
+            )
+            processed = process_document(
+                extracted,
+                kind=kind,
+                page_kind=page_kind,
+                material_seq=self.repository.next_material_seq(student_id, subject_id),
+                settings=self.settings,
+                embedder=self.embedder,
+                vision=vision,
+                vision_mode=mode,
+            )
+            material = self._register(
+                material_id, student_id, subject_id, filename, stored_path, processed
+            )
+        except Exception:
+            remove_files(self.data_dir, [stored_path])
+            raise
+        self.invalidate(subject_id)
+        return material
+
+    def ingest_upload(
+        self,
+        *,
+        student_id: str,
+        subject_id: str,
+        filename: str,
+        content: bytes,
+        document: DocumentKind,
+        vision_mode: str | None = None,
+        charset: str | None = None,
+    ) -> Material:
+        """Register one classified file through the path its kind needs.
+
+        ``charset`` is the one a web server declared for a fetched page; an
+        upload has none and is read as UTF-8."""
+        if document.kind == "pdf":
+            return self.ingest_pdf(
+                student_id=student_id,
+                subject_id=subject_id,
+                filename=filename,
+                content=content,
+                vision_mode=vision_mode,
+            )
+        if document.kind == "image":
+            return self.ingest_image(
+                student_id=student_id,
+                subject_id=subject_id,
+                filename=filename,
+                content=content,
+                suffix=document.suffix,
+            )
+        return self.ingest_document(
+            student_id=student_id,
+            subject_id=subject_id,
+            filename=filename,
+            content=content,
+            kind=document.kind,
+            page_kind=document.page_kind,
+            suffix=document.suffix,
+            vision_mode=vision_mode,
+            charset=charset,
+        )
+
     def _register(
         self, material_id, student_id, subject_id, filename, stored_path, processed
     ) -> Material:
@@ -293,6 +399,7 @@ class AppContext:
             kind=processed.kind,
             vision_pages=len(processed.vision_pages),
             vision_failed=len(processed.vision_failed),
+            page_kind=processed.page_kind,
         )
 
     def delete_subject(self, student_id: str, subject_id: str) -> bool:

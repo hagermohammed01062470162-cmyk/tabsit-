@@ -12,11 +12,70 @@ const icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}" />
 let ctx = null;
 let wired = false;
 let openId = null;
+// The per-file cap the server enforces, read once from /health. The default is
+// the server's own default, used only if /health cannot be read.
+let uploadLimitMb = 50;
+// A zip is unpacked by the server, which caps the archive, not each file in it.
+const ZIP_LIMIT_MB = 300;
+// The files picked with "Choose files" or "Take a photo", until they are sent.
+let chosen = [];
+
+const ACCEPTED_NAME = /\.(pdf|jpe?g|png|webp|heic|heif|md|txt|csv|xlsx|docx|pptx|zip)$/i;
+const ACCEPTED_TYPE = /^(application\/(pdf|zip|x-zip-compressed)|image\/(jpeg|png|webp|heic|heif)|text\/(plain|markdown|csv))$/;
+
+const isZip = (file) => /\.zip$/i.test(file.name) || /zip/.test(file.type);
+const accepted = (file) => ACCEPTED_NAME.test(file.name) || ACCEPTED_TYPE.test(file.type);
+
+/** The Arabic refusal for a file over the cap, or "" when it fits. */
+function oversize(file) {
+  const limit = isZip(file) ? ZIP_LIMIT_MB : uploadLimitMb;
+  return file.size > limit * 1024 * 1024
+    ? `حجم الملف أكبر من الحد المسموح (${limit} ميجابايت).`
+    : "";
+}
+
+/** Why one file of a batch was not added, in the student's language. */
+const SKIP_REASON = {
+  unsupported: "نوع الملف غير مدعوم.",
+  unreadable: "تعذّرت قراءة الملف.",
+  needs_model: "قراءة هذه الصورة تحتاج مفتاح النموذج.",
+  empty: "الملف فارغ.",
+  unsafe_path: "مسار الملف داخل zip غير آمن، فلم يُفتح.",
+};
+
+function renderSkipped(skipped) {
+  const box = $("batchResult");
+  if (!skipped.length) {
+    box.hidden = true;
+    box.innerHTML = "";
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `
+    <p class="muted">ملفات لم تُضف:</p>
+    <ul class="plist">${skipped.map((item) => `
+      <li class="plist__row">
+        <span class="plist__main">
+          <span class="plist__title"><bdi>${esc(item.filename)}</bdi></span>
+          <span class="plist__meta">${esc(item.detail || SKIP_REASON[item.reason] || item.reason)}</span>
+        </span>
+      </li>`).join("")}</ul>`;
+}
+
+function pickFiles(files) {
+  chosen = [...files];
+  $("uploadName").textContent = !chosen.length
+    ? "No file chosen"
+    : chosen.length === 1 ? chosen[0].name : `${chosen.length} files chosen`;
+}
 
 export function initSubjects(context) {
   if (wired) return;
   wired = true;
   ctx = context;
+  api.health().then((health) => {
+    if (health && Number(health.max_upload_mb) > 0) uploadLimitMb = Number(health.max_upload_mb);
+  }).catch(() => {});
 
   $("newSubjectBtn").addEventListener("click", () => {
     const form = $("newSubjectForm");
@@ -78,35 +137,50 @@ export function initSubjects(context) {
   $("openAsk").addEventListener("click", () => ctx.askFor(openId));
   $("openQuiz").addEventListener("click", () => ctx.quizFor(openId));
 
-  $("pdfInput").addEventListener("change", () => {
-    const file = $("pdfInput").files[0];
-    $("uploadName").textContent = file ? file.name : "No file chosen";
+  $("pdfInput").addEventListener("change", () => pickFiles($("pdfInput").files));
+  // A photo taken with the camera goes straight up: there is nothing to choose.
+  $("cameraInput").addEventListener("change", () => {
+    pickFiles($("cameraInput").files);
+    if (chosen.length) $("uploadForm").requestSubmit();
   });
 
   $("uploadForm").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const file = $("pdfInput").files[0];
-    if (!file) { ctx.toast("Choose a file first."); return; }
-    const isPdf = /\.pdf$/i.test(file.name) || file.type === "application/pdf";
-    const isImage = /\.(jpe?g|png|webp)$/i.test(file.name) || /^image\/(jpeg|png|webp)$/.test(file.type);
-    if (!isPdf && !isImage) {
-      ctx.toast("That file is not a PDF or a supported image.");
-      return;
+    const files = chosen;
+    if (!files.length) { ctx.toast("Choose a file first."); return; }
+    for (const file of files) {
+      if (!accepted(file)) {
+        ctx.toast(`${file.name}: نوع الملف غير مدعوم.`);
+        return;
+      }
+      const tooBig = oversize(file);
+      if (tooBig) { ctx.toast(`${file.name}: ${tooBig}`); return; }
     }
     const button = $("uploadBtn");
     button.disabled = true;
     button.textContent = "Uploading…";
     try {
-      const material = await api.uploadMaterial(openId, file, $("visionMode").value);
+      const vision = $("visionMode").value;
+      if (files.length === 1 && !isZip(files[0])) {
+        const material = await api.uploadMaterial(openId, files[0], vision);
+        renderSkipped([]);
+        const read = material.vision_pages
+          ? `, ${material.vision_pages} page${material.vision_pages === 1 ? "" : "s"} read from images`
+          : "";
+        const failed = material.vision_failed
+          ? `, ${material.vision_failed} image page${material.vision_failed === 1 ? "" : "s"} could not be read`
+          : "";
+        ctx.toast(`${material.filename}: ${sizeLabel(material)}, ${material.chunk_count} passages${read}${failed}.`);
+      } else {
+        const result = await api.uploadBatch(openId, files, vision);
+        renderSkipped(result.skipped || []);
+        const added = (result.created || []).length;
+        const skipped = (result.skipped || []).length;
+        ctx.toast(`${added} file${added === 1 ? "" : "s"} added${skipped ? `, ${skipped} skipped` : ""}.`);
+      }
       $("pdfInput").value = "";
-      $("uploadName").textContent = "No file chosen";
-      const read = material.vision_pages
-        ? `, ${material.vision_pages} page${material.vision_pages === 1 ? "" : "s"} read from images`
-        : "";
-      const failed = material.vision_failed
-        ? `, ${material.vision_failed} image page${material.vision_failed === 1 ? "" : "s"} could not be read`
-        : "";
-      ctx.toast(`${material.filename}: ${material.page_count} pages, ${material.chunk_count} passages${read}${failed}.`);
+      $("cameraInput").value = "";
+      pickFiles([]);
       await openSubject(openId, { keepScroll: true });
       ctx.refreshDashboard();
     } catch (error) {
@@ -116,10 +190,44 @@ export function initSubjects(context) {
       button.textContent = "Upload";
     }
   });
+
+  $("urlForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = $("urlInput").value.trim();
+    if (!url) return;
+    const button = $("urlBtn");
+    button.disabled = true;
+    button.textContent = "Importing…";
+    try {
+      const material = await api.importUrl(openId, url);
+      $("urlInput").value = "";
+      ctx.toast(`${material.filename}: ${material.chunk_count} passages.`);
+      await openSubject(openId, { keepScroll: true });
+      ctx.refreshDashboard();
+    } catch (error) {
+      ctx.toast(error.message || "The link could not be imported.");
+    } finally {
+      button.disabled = false;
+      button.textContent = "Import link";
+    }
+  });
+}
+
+/** What one material is made of: pages, slides, sheets, or one whole file. */
+function sizeLabel(m) {
+  const n = m.page_count;
+  const plural = (word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  if (m.kind === "image") return "image";
+  if (m.kind === "web") return "web page";
+  if (m.page_kind === "slide") return plural("slide");
+  if (m.page_kind === "sheet") return plural("sheet");
+  if (m.page_kind === "table") return "table";
+  if (m.page_kind === "file") return m.kind;
+  return plural("page");
 }
 
 function matMeta(m) {
-  const size = m.kind === "image" ? "image" : `${m.page_count} pages`;
+  const size = sizeLabel(m);
   const vision = m.vision_pages
     ? ` · ${m.vision_pages} page${m.vision_pages === 1 ? "" : "s"} read from images`
     : "";

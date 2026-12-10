@@ -5,7 +5,7 @@
 
 import { skeletonAnswer } from "../motion.js";
 import api from "../api.js";
-import { qualityNote } from "../citation.js";
+import { pageBadge, qualityNote } from "../citation.js";
 import { formatText } from "../richtext.js";
 import { esc } from "../datetime.js";
 
@@ -23,6 +23,8 @@ export function initAsk(context) {
   ctx = context;
 
   $("askSubject").addEventListener("change", () => { subjectId = $("askSubject").value; });
+  // Searching every subject makes the picker meaningless, so it is disabled.
+  $("askAll").addEventListener("change", () => { $("askSubject").disabled = $("askAll").checked; });
 
   $("askForm").addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -36,8 +38,11 @@ export function initAsk(context) {
     $("askResult").innerHTML = skeletonAnswer();
 
     try {
-      const result = await api.ask(subjectId, question);
-      renderAnswer(result);
+      if ($("askAll").checked) {
+        renderAll(await api.askAll(question));
+      } else {
+        renderAnswer(await api.ask(subjectId, question));
+      }
       ctx.refreshDashboard();
     } catch (error) {
       $("askResult").innerHTML = `
@@ -51,6 +56,51 @@ export function initAsk(context) {
       $("askHint").textContent = "";
     }
   });
+}
+
+/** One subject's answer as a card: the subject's name, the answer, its quotes. */
+function answerCard(result) {
+  const citations = result.citations.map((c) => `
+    <figure class="cite">
+      <div class="cite__text" dir="auto">${formatText(c.quote)}</div>
+      <figcaption class="cite__meta">
+        ${pageBadge(c.page_kind, c.page)}
+        <span class="cite__src" dir="auto">${esc(c.material)}</span>
+      </figcaption>
+      ${qualityNote(c.text_quality)}
+    </figure>`).join("");
+  const subject = result.subject_name ? ` · <bdi>${esc(result.subject_name)}</bdi>` : "";
+  const meta = result.latency_ms !== undefined
+    ? `<span class="tagline">${result.latency_ms} ms · ${esc(result.model || "local")}</span>`
+    : "";
+  return `
+    <article class="card answer">
+      <div class="answer__head">
+        <span class="answer__badge">${icon("check-circle")} من مادتك${subject}</span>
+        ${meta}
+      </div>
+      <div class="answer__text">${formatText(result.answer)}</div>
+      ${citations}
+    </article>`;
+}
+
+/** Every subject searched: a card per subject that found it, one line for the rest. */
+function renderAll(result) {
+  const found = result.answers.filter((item) => item.found);
+  const missing = result.answers.filter((item) => !item.found).map((item) => item.subject_name);
+  const omitted = result.omitted_subjects || [];
+  const omittedLine = omitted.length
+    ? `<p class="muted" dir="rtl">ما اتبحثش في: ${omitted.map((name) => `<bdi>${esc(name)}</bdi>`).join("، ")}</p>`
+    : "";
+  if (!found.length) {
+    renderAnswer({ found: false, external_available: result.external_available });
+    if (omittedLine) $("askResult").insertAdjacentHTML("beforeend", omittedLine);
+    return;
+  }
+  const missingLine = missing.length
+    ? `<p class="muted" dir="rtl">مش موجودة في: ${missing.map((name) => `<bdi>${esc(name)}</bdi>`).join("، ")}</p>`
+    : "";
+  $("askResult").innerHTML = found.map(answerCard).join("") + missingLine + omittedLine;
 }
 
 function renderAnswer(result) {
@@ -74,25 +124,7 @@ function renderAnswer(result) {
     return;
   }
 
-  const citations = result.citations.map((c) => `
-    <figure class="cite">
-      <div class="cite__text" dir="auto">${formatText(c.quote)}</div>
-      <figcaption class="cite__meta">
-        <span class="pagebadge">صفحة ${c.page}</span>
-        <span class="cite__src" dir="auto">${esc(c.material)}</span>
-      </figcaption>
-      ${qualityNote(c.text_quality)}
-    </figure>`).join("");
-
-  box.innerHTML = `
-    <article class="card answer">
-      <div class="answer__head">
-        <span class="answer__badge">${icon("check-circle")} من مادتك</span>
-        <span class="tagline">${result.latency_ms} ms · ${esc(result.model || "local")}</span>
-      </div>
-      <div class="answer__text">${formatText(result.answer)}</div>
-      ${citations}
-    </article>`;
+  box.innerHTML = answerCard(result);
 }
 
 async function searchOutside() {
@@ -157,7 +189,7 @@ export async function openAsk(preferredId) {
     .map((s) => `<option value="${s.id}" dir="auto">${esc(s.name)}</option>`)
     .join("");
   if (preferredId && subjects.some((s) => s.id === preferredId)) select.value = preferredId;
-  select.disabled = !subjects.length;
+  select.disabled = !subjects.length || $("askAll").checked;
 
   if (!subjects.length) {
     $("askBtn").disabled = true;

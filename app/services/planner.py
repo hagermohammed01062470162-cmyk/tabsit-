@@ -22,6 +22,7 @@ from app.core.errors import (
     InvalidRequestError,
     PlannerConflictError,
     PlannerItemNotFoundError,
+    PlannerMoveRefusedError,
     PlannerNeedsInformationError,
     PlannerProposalExpiredError,
     PlannerProposalNotFoundError,
@@ -48,6 +49,16 @@ _CLARIFICATION_MESSAGES = {
     ),
     "title": "محتاج عنوان المهمة أو الامتحان.",
     "exam_at": "محتاج تاريخ ووقت بداية الامتحان.",
+}
+
+
+#: Why a session cannot move to the time the student picked, one sentence each.
+_MOVE_REFUSALS = {
+    "outside_availability": "الوقت الجديد برّه أوقات فراغك المحفوظة.",
+    "overlaps_session": "الوقت الجديد بيتقاطع مع جلسة تانية في جدولك.",
+    "after_deadline": "الوقت الجديد بعد ميعاد تسليم المهمة.",
+    "after_exam": "تحضير الامتحان لازم يخلص قبل ميعاد الامتحان.",
+    "overlaps_exam": "الوقت الجديد بيتقاطع مع امتحان ميعاده ثابت.",
 }
 
 
@@ -144,6 +155,60 @@ class PlannerService:
         if not result.get("ok"):
             raise _proposal_error(result)
         return result
+
+    def resolve(
+        self, *, student_id: str, proposal_id: str, conflict_id: str, keep_item_id: str
+    ) -> dict[str, Any]:
+        """Keep one side of a time conflict and rebuild the proposal without the other.
+
+        Keeping the item that lost defers every item that took its time; keeping
+        one that won defers the item that lost. Deferred work is left out of this
+        proposal only: the saved tasks are untouched, and the rebuild runs
+        through the one scheduling path, ``propose_schedule``, with the same
+        horizon the proposal was built for.
+        """
+        proposal = self.state(student_id=student_id).get("pending_proposal")
+        if not proposal or proposal["id"] != proposal_id:
+            raise PlannerProposalNotFoundError()
+        conflict = next(
+            (item for item in proposal.get("conflicts") or [] if item["id"] == conflict_id), None
+        )
+        if conflict is None:
+            raise PlannerItemNotFoundError(
+                "التعارض ده مش موجود في الاقتراح الحالي. ابنِ الخطة من جديد."
+            )
+        losing_id = conflict["losing_item"]["id"]
+        winning_ids = [item["id"] for item in conflict["winning_items"]]
+        if keep_item_id == losing_id:
+            newly_deferred = winning_ids
+        elif keep_item_id in winning_ids:
+            newly_deferred = [losing_id]
+        else:
+            raise InvalidRequestError("اختار واحدة من المهام اللي في التعارض ده.")
+        deferred = sorted(set(proposal.get("deferred_item_ids") or []) | set(newly_deferred))
+        return self.manage_schedule(
+            student_id=student_id,
+            action="propose_schedule",
+            start_date=proposal.get("start_date"),
+            horizon_days=int(proposal.get("horizon_days") or 30),
+            weak_topics=self._weak_topics(student_id) if self._weak_topics else None,
+            defer_item_ids=deferred,
+        )
+
+    def move_session(self, *, student_id: str, session_id: str, start: str) -> dict[str, Any]:
+        """Move one approved session, or say in Arabic why that time cannot hold it."""
+        result = self.manage_schedule(
+            student_id=student_id, action="move_session", session_id=session_id, new_start=start
+        )
+        if result.get("ok"):
+            return result
+        code = str(result.get("code") or "")
+        if code == "session_not_found":
+            raise PlannerItemNotFoundError("الجلسة دي مش موجودة في جدولك المعتمد.")
+        raise PlannerMoveRefusedError(
+            code or "planner_move_refused",
+            _MOVE_REFUSALS.get(code, PlannerMoveRefusedError.default_message),
+        )
 
     def reject(self, *, student_id: str, proposal_id: str | None = None) -> dict[str, Any]:
         """Drop a proposal; the active schedule is untouched."""

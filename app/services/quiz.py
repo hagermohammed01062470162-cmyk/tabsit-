@@ -24,7 +24,7 @@ view is built from a separate schema that carries no answer and no explanation.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping, Sequence
 
 from app.core.arabic import locate_quote, normalize_arabic
@@ -94,6 +94,7 @@ class AnswerOutcome:
     kind: str = "mcq"
     correct_answer: str = ""
     justification: str | None = None
+    page_kind: str = "page"
 
 
 def requested_kinds(settings: Settings, types: Sequence[str] | None) -> tuple[str, ...]:
@@ -143,8 +144,16 @@ class QuizService:
         count: int | None = None,
         material_id: str | None = None,
         types: Sequence[str] | None = None,
+        focus: str | None = None,
     ) -> Quiz:
-        """Generate and store a quiz for one subject the student owns."""
+        """Generate and store a quiz for one subject the student owns.
+
+        ``focus`` narrows what the questions are about, not how they are made:
+        the same candidate chunks, the same validation and the same retry, with
+        one more line in the prompt, and every question's topic set to the focus
+        so answering moves mastery for that part.
+        """
+        focus = " ".join((focus or "").split())[:200] or None
         if self._repository.get_subject(student_id, subject_id) is None:
             raise SubjectNotFoundError()
 
@@ -170,12 +179,13 @@ class QuizService:
                 "لا توجد مقاطع كافية في هذا الملف لبناء اختبار. ارفع ملفًا يحتوي نصًا أطول."
             )
 
-        questions = self._ask_for_questions(requested, candidates, kinds)
+        questions = self._ask_for_questions(requested, candidates, kinds, focus)
         quiz = self._repository.create_quiz(student_id, subject_id=subject_id, questions=questions)
         self._repository.record_activity(
             student_id,
             subject_id=subject_id,
             kind="quiz",
+            ref_id=quiz.id,
             text=(
                 f"تم إنشاء اختبار من {len(questions)} "
                 f"{arabic_count(len(questions), 'سؤال', 'سؤالان', 'أسئلة', 'سؤال')}."
@@ -217,17 +227,28 @@ class QuizService:
                 dense_score=0.0,
                 lexical_score=0.0,
                 score=0.0,
+                page_kind=chunk.page_kind,
             )
             for chunk in usable
         ]
 
     def _ask_for_questions(
-        self, count: int, candidates: Sequence[RetrievedPassage], kinds: Sequence[str]
+        self,
+        count: int,
+        candidates: Sequence[RetrievedPassage],
+        kinds: Sequence[str],
+        focus: str | None = None,
     ) -> list[QuizQuestionInput]:
         """Ask the model for questions, validating and retrying once."""
         system_prompt = build_quiz_system_prompt(kinds)
-        prompt = build_quiz_user_prompt(
-            count, candidates, kinds=kinds, language_for=self._language_for
+        focus_line = (
+            f"\n\nاكتب كل الأسئلة عن هذا الجزء فقط: «{focus}»، وموضوع كل سؤال هو هذا الجزء."
+            if focus
+            else ""
+        )
+        prompt = (
+            build_quiz_user_prompt(count, candidates, kinds=kinds, language_for=self._language_for)
+            + focus_line
         )
         problems: list[str] = []
         attempts = max(1, self._settings.quiz_max_attempts)
@@ -240,17 +261,24 @@ class QuizService:
                 kinds=kinds,
             )
             try:
-                return validate_quiz_payload(payload, candidates, count, self._settings, kinds)
+                questions = validate_quiz_payload(payload, candidates, count, self._settings, kinds)
             except QuizValidationError as error:
                 problems = error.problems
                 if attempt + 1 < attempts:
-                    prompt = build_quiz_retry_prompt(
-                        count,
-                        candidates,
-                        problems,
-                        kinds=kinds,
-                        language_for=self._language_for,
+                    prompt = (
+                        build_quiz_retry_prompt(
+                            count,
+                            candidates,
+                            problems,
+                            kinds=kinds,
+                            language_for=self._language_for,
+                        )
+                        + focus_line
                     )
+                continue
+            if focus:
+                questions = [replace(question, topic=focus) for question in questions]
+            return questions
         raise QuizGenerationError(
             "تعذّر إنشاء اختبار صالح من مواد هذه المادة الآن. "
             f"أسباب الرفض: {'; '.join(problems[:3])}"
@@ -325,10 +353,13 @@ class QuizService:
             # The adaptive half of the profile: which explanation was used on this
             # topic, and whether the answer that followed was right. Only recorded
             # when a strategy was actually used, so the table never invents one.
-            strategy_id = self._profiles.strategy_for(student_id=student_id, topic=question.topic)
+            strategy_id = self._profiles.strategy_for(
+                student_id=student_id, subject_id=quiz.subject_id, topic=question.topic
+            )
             if strategy_id:
                 self._profiles.record_answer(
                     student_id=student_id,
+                    subject_id=quiz.subject_id,
                     topic=question.topic,
                     strategy_id=strategy_id,
                     correct=correct,
@@ -354,6 +385,7 @@ class QuizService:
             kind=question.kind,
             correct_answer=correct_answer,
             justification=justification,
+            page_kind=question.page_kind,
         )
 
     def _grade(
@@ -506,6 +538,7 @@ def validate_quiz_payload(
             topic=(passage.heading or passage.material).strip(),
             kind=kind,
             language=language,
+            page_kind=passage.page_kind,
         )
 
         if kind == "mcq":
@@ -623,4 +656,5 @@ def public_question(question: QuizQuestion) -> dict[str, Any]:
         "page": question.page,
         "chunk_id": question.chunk_id,
         "language": question.language,
+        "page_kind": question.page_kind,
     }

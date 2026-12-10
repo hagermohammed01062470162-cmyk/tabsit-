@@ -10,6 +10,10 @@ Two shapes of material go through here.
   page. The original text is kept alongside the transcription, never replaced.
 * **Image** - a whiteboard photo or a photographed table becomes a one-page
   material whose text is the model's transcription, page number 1.
+* **Document** - md, txt, csv, xlsx, docx, pptx and fetched web pages arrive
+  already extracted (:mod:`app.services.extract`) and are chunked and embedded
+  the same way; a slide whose content is a picture goes through the same vision
+  pass a scanned PDF page does.
 
 A model failure on one page is never fatal: that page keeps its plain text, the
 failure is recorded, and the upload succeeds.
@@ -26,7 +30,7 @@ import numpy as np
 from app.core.chunking import Chunk, chunk_material
 from app.core.embeddings import Embedder
 from app.core.errors import StorageUnavailableError, UnreadableDocumentError
-from app.core.pdf import MaterialText, PageText, extract_pdf
+from app.core.pdf import MaterialText, PageText, extract_pdf, render_page_jpeg
 from app.core.prompts import VISION_SYSTEM_PROMPT, build_vision_user_prompt
 from app.core.tables import normalize_tables
 from app.core.vision import has_unreadable, needs_vision, to_jpeg
@@ -50,6 +54,8 @@ class ProcessedMaterial:
     vision_failed: tuple[int, ...] = ()
     #: Pages that would have qualified but were over `vision_max_pages`.
     vision_skipped: tuple[int, ...] = ()
+    #: What a citation calls one unit: page, slide, sheet, table or file.
+    page_kind: str = "page"
 
 
 def store_file(data_dir: Path, material_id: str, content: bytes, suffix: str) -> str:
@@ -105,8 +111,17 @@ def process_pdf(
         image_quality=settings.vision_jpeg_quality,
         allow_empty_text=mode != "off" and vision is not None,
     )
+
+    def render(number: int) -> bytes | None:
+        return render_page_jpeg(
+            path,
+            number,
+            max_side=settings.vision_max_image_side,
+            quality=settings.vision_jpeg_quality,
+        )
+
     material, vision_pages, vision_failed, vision_skipped = _apply_vision(
-        material, mode=mode, settings=settings, vision=vision
+        material, mode=mode, settings=settings, vision=vision, render=render
     )
     if not any(page.text.strip() for page in material.pages):
         raise UnreadableDocumentError(
@@ -192,10 +207,64 @@ def process_image(
     )
 
 
+def process_document(
+    material: MaterialText,
+    *,
+    kind: str,
+    page_kind: str,
+    material_seq: int,
+    settings: Settings,
+    embedder: Embedder,
+    vision=None,
+    vision_mode: str | None = None,
+) -> ProcessedMaterial:
+    """Chunk and embed a document that is already extracted.
+
+    Chunking uses the same call and the same settings as :func:`process_pdf`, so a
+    slide, a sheet or a Word file is cut and ranked exactly like a PDF page. A
+    slide carrying a picture goes through the same vision rule a scanned page
+    does; nothing else in a document has a picture to read.
+    """
+    mode = vision_mode or settings.vision_mode
+    material, vision_pages, vision_failed, vision_skipped = _apply_vision(
+        material, mode=mode, settings=settings, vision=vision
+    )
+    if not any(page.text.strip() for page in material.pages):
+        raise UnreadableDocumentError(
+            "لم أجد نصًا في هذا الملف. تأكد أنه ليس فارغًا ثم ارفعه مرة أخرى."
+        )
+    chunks = chunk_material(
+        material,
+        material_seq=material_seq,
+        target_tokens=settings.chunk_target_tokens,
+        overlap_tokens=settings.chunk_overlap_tokens,
+        max_tokens=settings.chunk_max_tokens,
+        chars_per_token=settings.chars_per_token,
+    )
+    vectors = embedder.embed_passages([_embedding_text(chunk) for chunk in chunks])
+    return ProcessedMaterial(
+        page_count=len(material.pages),
+        char_count=material.char_count,
+        chunks=tuple(chunks),
+        vectors=vectors,
+        kind=kind,
+        vision_pages=vision_pages,
+        vision_failed=vision_failed,
+        vision_skipped=vision_skipped,
+        page_kind=page_kind,
+    )
+
+
 def _apply_vision(
-    material: MaterialText, *, mode: str, settings: Settings, vision
+    material: MaterialText, *, mode: str, settings: Settings, vision, render=None
 ) -> tuple[MaterialText, tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-    """Run the vision pass over the pages the rule selects."""
+    """Run the vision pass over the pages the rule selects.
+
+    ``render`` draws one page as a JPEG. It is given for a PDF, so a page that
+    qualifies by its labels (a diagram drawn as vector paths, no picture in it)
+    can still be sent: the page is drawn only when it qualified and carries no
+    picture of its own, so a page of prose never costs a render.
+    """
     if mode == "off" or vision is None:
         return material, (), (), ()
 
@@ -213,13 +282,22 @@ def _apply_vision(
             mode=mode,
             min_chars=settings.vision_min_chars,
             min_image_ratio=settings.vision_min_image_ratio,
+            line_count=page.line_count,
+            short_line_share=page.short_line_share,
+            min_label_lines=settings.vision_min_label_lines,
+            min_label_share=settings.vision_min_label_share,
         )
-        if not qualifies or page.image_jpeg is None:
+        if not qualifies or (page.image_jpeg is None and render is None):
             pages.append(replace(page, image_jpeg=None))
             continue
         if sent >= settings.vision_max_pages:
             skipped.append(page.number)
             pages.append(replace(page, image_jpeg=None))
+            continue
+        if page.image_jpeg is None and render is not None:
+            page = replace(page, image_jpeg=render(page.number))
+        if page.image_jpeg is None:
+            pages.append(page)
             continue
 
         sent += 1

@@ -579,11 +579,20 @@ const viewCtx = {
   toast,
   refreshDashboard: () => loadDashboard(state.date),
   askFor: async (subjectId) => { showView("view-ask"); await openAsk(subjectId); },
-  quizFor: async (subjectId) => { showView("view-quiz"); await openQuiz(subjectId); },
+  quizFor: async (subjectId, options) => { showView("view-quiz"); await openQuiz(subjectId, options); },
   showSubjects: async () => { showView("view-subjects"); await openSubjects(); },
   showHistory: async () => { showView("view-history"); await openHistory(); },
   showProfile: async () => { showView("view-profile"); await openProfile(); },
   tutorFor: async (subjectId) => { showView("view-tutor"); await openTutor(subjectId); },
+  // After the account is deleted: nothing of it is left, so start at sign-up.
+  signedOut: async (message) => {
+    state.session = null;
+    state.data = null;
+    closeAllPopovers();
+    setAuthMode("signup");
+    showScreen("screen-auth");
+    toast(message);
+  },
 };
 initSubjects(viewCtx);
 initPlanner(viewCtx);
